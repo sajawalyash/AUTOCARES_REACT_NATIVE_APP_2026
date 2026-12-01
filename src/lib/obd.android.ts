@@ -1,5 +1,5 @@
 import BluetoothClassic from 'react-native-bluetooth-classic';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { PermissionsAndroid, Platform, type Permission } from 'react-native';
 
 import {
   formatObdReading,
@@ -9,30 +9,68 @@ import {
   type ObdDashboard,
 } from './obd-protocol';
 
-export type { ObdAdapter, ObdCode, ObdReading, ObdReport } from './obd-protocol';
+export type { ObdAdapter, ObdCode, ObdDashboard, ObdReading, ObdReport } from './obd-protocol';
 export { formatObdReading };
 
-async function ensureBluetoothPermission(): Promise<void> {
-  if (Number(Platform.Version) < 31) return;
-  const permission = PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT;
-  if (!permission) throw new Error('This Android version does not expose the Bluetooth permission.');
-  const result = await PermissionsAndroid.request(permission, {
-    title: 'Bluetooth access',
-    message: 'AutoCares needs Bluetooth access to connect to your paired OBD-II adapter.',
-    buttonPositive: 'Allow',
-    buttonNegative: 'Deny',
-  });
-  if (result !== PermissionsAndroid.RESULTS.GRANTED) {
-    throw new Error('Bluetooth permission was denied. Allow Nearby devices access to use the OBD-II adapter.');
+function assertNativeBluetoothClassic(): void {
+  if (!BluetoothClassic || typeof BluetoothClassic.isBluetoothAvailable !== 'function') {
+    throw new Error(
+      'Native Bluetooth Classic is unavailable in Expo Go. Build and run an AutoCares Android development build to connect to physical OBD-II adapters.'
+    );
+  }
+}
+
+async function ensureBluetoothPermissions(includeDiscovery: boolean): Promise<void> {
+  if (Number(Platform.Version) >= 31) {
+    const permissions: Permission[] = [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT];
+    if (includeDiscovery && PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN) {
+      permissions.push(PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN);
+    }
+
+    const results = await PermissionsAndroid.requestMultiple(permissions);
+    const connectGranted =
+      results[PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT] === PermissionsAndroid.RESULTS.GRANTED;
+    if (!connectGranted) {
+      throw new Error(
+        'Bluetooth permission was denied. Allow Nearby devices access in Android Settings to use the OBD-II adapter.'
+      );
+    }
+    if (
+      includeDiscovery &&
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN &&
+      results[PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN] !== PermissionsAndroid.RESULTS.GRANTED
+    ) {
+      throw new Error(
+        'Bluetooth scanning permission was denied. Allow Nearby devices access to search for adapters.'
+      );
+    }
+    return;
+  }
+
+  if (includeDiscovery && PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION) {
+    const locResult = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+      {
+        title: 'Location access for Bluetooth scan',
+        message: 'Android requires Location permission to discover nearby Bluetooth OBD-II adapters.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Deny',
+      }
+    );
+    if (locResult !== PermissionsAndroid.RESULTS.GRANTED) {
+      throw new Error('Location permission is required on this Android version to scan for Bluetooth devices.');
+    }
   }
 }
 
 export function getBluetoothSupport(): { supported: boolean; secure: boolean } {
-  return { supported: true, secure: true };
+  const available = Boolean(BluetoothClassic && typeof BluetoothClassic.isBluetoothAvailable === 'function');
+  return { supported: available, secure: true };
 }
 
 export async function listObdAdapters(): Promise<ObdAdapter[]> {
-  await ensureBluetoothPermission();
+  assertNativeBluetoothClassic();
+  await ensureBluetoothPermissions(false);
   if (!(await BluetoothClassic.isBluetoothAvailable())) {
     throw new Error('Bluetooth is not available on this device.');
   }
@@ -44,7 +82,48 @@ export async function listObdAdapters(): Promise<ObdAdapter[]> {
     id: device.address,
     name: device.name || 'Paired Bluetooth device',
     transport: 'classic',
+    paired: true,
   }));
+}
+
+export async function discoverObdAdapters(): Promise<ObdAdapter[]> {
+  assertNativeBluetoothClassic();
+  await ensureBluetoothPermissions(true);
+  if (!(await BluetoothClassic.isBluetoothAvailable())) {
+    throw new Error('Bluetooth is not available on this device.');
+  }
+  if (!(await BluetoothClassic.isBluetoothEnabled())) {
+    throw new Error('Turn on Bluetooth in Android Settings before scanning for adapters.');
+  }
+
+  const byId = new Map<string, ObdAdapter>();
+  const bonded = await BluetoothClassic.getBondedDevices();
+  for (const device of bonded) {
+    byId.set(device.address, {
+      id: device.address,
+      name: device.name || 'Paired Bluetooth device',
+      transport: 'classic',
+      paired: true,
+    });
+  }
+
+  try {
+    const discovered = await BluetoothClassic.startDiscovery();
+    for (const device of discovered) {
+      if (!byId.has(device.address)) {
+        byId.set(device.address, {
+          id: device.address,
+          name: device.name || device.address || 'Bluetooth device',
+          transport: 'classic',
+          paired: false,
+        });
+      }
+    }
+  } finally {
+    await BluetoothClassic.cancelDiscovery().catch(() => false);
+  }
+
+  return [...byId.values()].sort((a, b) => Number(Boolean(b.paired)) - Number(Boolean(a.paired)));
 }
 
 export class ObdConnection {
@@ -81,8 +160,9 @@ export class ObdConnection {
   }
 
   static async connect(onDisconnected: () => void, adapterId?: string): Promise<ObdConnection> {
+    assertNativeBluetoothClassic();
     if (!adapterId) throw new Error('Select a paired Bluetooth adapter before connecting.');
-    await ensureBluetoothPermission();
+    await ensureBluetoothPermissions(false);
     if (!(await BluetoothClassic.isBluetoothEnabled())) {
       throw new Error('Turn on Bluetooth in Android Settings before connecting.');
     }

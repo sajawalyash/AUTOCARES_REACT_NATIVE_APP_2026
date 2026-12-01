@@ -104,6 +104,14 @@ export default function LoginScreen() {
             />
           </View>
 
+          <View style={styles.forgotPasswordRow}>
+            <Link href="/forgot-password" asChild>
+              <Pressable hitSlop={8} disabled={isSubmitting}>
+                <Text style={styles.forgotPasswordLink}>Forgot Password?</Text>
+              </Pressable>
+            </Link>
+          </View>
+
           {/* Primary Action Button (Sky Blue) */}
           <Pressable
             style={({ pressed }) => [
@@ -201,6 +209,16 @@ const styles = StyleSheet.create({
   },
   formGroup: {
     marginBottom: 16,
+  },
+  forgotPasswordRow: {
+    alignItems: 'flex-end',
+    marginTop: -6,
+    marginBottom: 12,
+  },
+  forgotPasswordLink: {
+    color: theme.colors.primaryDark,
+    fontSize: 13,
+    fontWeight: '700',
   },
   label: {
     color: theme.colors.text,

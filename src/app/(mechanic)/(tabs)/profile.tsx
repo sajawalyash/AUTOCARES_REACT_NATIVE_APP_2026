@@ -15,6 +15,7 @@ import {
 } from '../../../components/ui';
 import { customAlert } from '../../../components/custom-alert';
 import { theme } from '../../../constants/autocares-theme';
+import { ChangePasswordMenuItem } from '../../../components/change-password-menu-item';
 import { ThemeSelector } from '../../../components/theme-selector';
 import { useAppTheme } from '../../../providers/theme-provider';
 import { getCurrentCoords } from '../../../lib/location';
@@ -192,6 +193,9 @@ export default function MechanicProfileScreen() {
         </Card>
 
         <ThemeSelector />
+
+        {/* Account Security */}
+        <ChangePasswordMenuItem />
 
 
         <OutlineButton

@@ -15,6 +15,7 @@ import {
 } from '../../../components/ui';
 import { customAlert } from '../../../components/custom-alert';
 import { theme } from '../../../constants/autocares-theme';
+import { ChangePasswordMenuItem } from '../../../components/change-password-menu-item';
 import { ThemeSelector } from '../../../components/theme-selector';
 import { useAppTheme } from '../../../providers/theme-provider';
 import { updateProfile } from '../../../lib/profiles';
@@ -115,6 +116,9 @@ export default function CustomerProfile() {
 
         {/* Appearance & Theme */}
         <ThemeSelector />
+
+        {/* Account Security */}
+        <ChangePasswordMenuItem />
 
         {/* Account Shortcuts */}
         <Card style={styles.linksCard}>

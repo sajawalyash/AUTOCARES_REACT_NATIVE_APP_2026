@@ -2,7 +2,7 @@ import { Avatar } from '../../../components/avatar';
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { Link, router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AutoCaresLogo from '../../../components/autocares-logo';
@@ -76,16 +76,16 @@ const shortcuts: ShortcutItem[] = [
   },
   {
     href: '/(customer)/obd-ii',
-    icon: 'hardware-chip',
-    title: 'OBD-II Scanner',
-    desc: 'Bluetooth ECU diagnostic',
+    icon: 'bluetooth',
+    title: 'OBD-II Diagnostics',
+    desc: 'Monitor your vehicle health and engine data',
     badge: 'LIVE',
-    color: '#7C3AED',
-    bgColor: '#EDE9FE',
-    borderColor: '#DDD6FE',
-    badgeBg: '#EDE9FE',
-    badgeText: '#7C3AED',
-    badgeBorder: '#DDD6FE',
+    color: '#0284C7',
+    bgColor: '#E0F2FE',
+    borderColor: '#BAE6FD',
+    badgeBg: '#E0F2FE',
+    badgeText: '#0284C7',
+    badgeBorder: '#BAE6FD',
   },
   {
     href: '/(customer)/vehicles',
@@ -237,26 +237,62 @@ export default function CustomerHome() {
         </View>
 
         {/* Hero Card with Orange CTA */}
-        <View style={styles.hero}>
-          <View style={styles.heroBadge}>
-            <Text style={styles.heroBadgeText}>24/7 ROADSIDE DISPATCH</Text>
-          </View>
-          <Text style={styles.heroTitle}>Need Roadside Help?</Text>
-          <Text style={styles.heroSub}>
-            Find certified mechanics near you, request immediate help, and track live arrival on map.
-          </Text>
-          <Pressable
-            style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
-            onPress={() => router.push('/(customer)/request')}>
-            <Text style={styles.ctaText}>Request Assistance</Text>
-            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-          </Pressable>
+        <View style={styles.heroShadow}>
+          <ImageBackground
+            source={require('../../../../assets/images/roadside-hero-bg.jpg')}
+            style={styles.hero}
+            imageStyle={styles.heroImage}
+            resizeMode="cover">
+            <View style={styles.heroOverlay} />
+            <View style={styles.heroBadge}>
+              <Text style={styles.heroBadgeText}>24/7 ROADSIDE DISPATCH</Text>
+            </View>
+            <Text style={styles.heroTitle}>Need Roadside Help?</Text>
+            <Text style={styles.heroSub}>
+              Find certified mechanics near you, request immediate help, and track live arrival on map.
+            </Text>
+            <Pressable
+              style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
+              onPress={() => router.push('/(customer)/request')}>
+              <Text style={styles.ctaText}>Request Assistance</Text>
+              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+            </Pressable>
+          </ImageBackground>
         </View>
 
         {/* 24/7 AutoCares Admin Helpline Card */}
         <View style={{ paddingHorizontal: 20, marginBottom: 16 }}>
           <AdminSupportCard role="customer" style={{ marginBottom: 0 }} />
         </View>
+
+        {/* Dedicated OBD-II Diagnostics Entry Card */}
+        <Pressable
+          onPress={() => router.push('/(customer)/obd-ii')}
+          style={({ pressed }) => [styles.obdEntryCard, pressed && styles.cardPressed]}
+          accessibilityRole="button"
+          accessibilityLabel="OBD-II Diagnostics"
+          accessibilityHint="Monitor your vehicle health and engine data">
+          <View style={styles.obdEntryIconWrap}>
+            <Ionicons name="speedometer-outline" size={22} color={theme.colors.primaryDark} />
+            <View style={styles.obdBluetoothBadge}>
+              <Ionicons name="bluetooth" size={11} color="#FFFFFF" />
+            </View>
+          </View>
+          <View style={styles.obdEntryTextWrap}>
+            <View style={styles.obdEntryTitleRow}>
+              <Text style={styles.obdEntryTitle}>OBD-II Diagnostics</Text>
+              <View style={styles.obdEntryPill}>
+                <Text style={styles.obdEntryPillText}>ECU</Text>
+              </View>
+            </View>
+            <Text style={styles.obdEntrySubtitle}>
+              Monitor your vehicle health and engine data
+            </Text>
+          </View>
+          <View style={styles.obdEntryArrow}>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.primaryDark} />
+          </View>
+        </Pressable>
 
         {/* Active Requests */}
         {active.length > 0 && (
@@ -570,17 +606,32 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 2,
   },
-  hero: {
-    backgroundColor: theme.colors.primaryLight,
+  heroShadow: {
     borderRadius: theme.radius.xl,
-    borderWidth: 1.5,
-    borderColor: theme.colors.primarySubtle,
-    padding: 20,
     marginBottom: 24,
+    backgroundColor: '#0B0F19',
     ...theme.shadows.cardElevated,
   },
+  hero: {
+    borderRadius: theme.radius.xl,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    padding: 20,
+    overflow: 'hidden',
+  },
+  heroImage: {
+    borderRadius: theme.radius.xl,
+  },
+  heroOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(10, 15, 25, 0.48)',
+  },
   heroBadge: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
     borderColor: theme.colors.primary,
     borderWidth: 1,
     borderRadius: theme.radius.pill,
@@ -590,23 +641,29 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   heroBadgeText: {
-    color: theme.colors.primaryDark,
+    color: '#E0F2FE',
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
   heroTitle: {
-    color: theme.colors.text,
+    color: '#FFFFFF',
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: -0.3,
+    textShadowColor: 'rgba(0, 0, 0, 0.65)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   heroSub: {
-    color: theme.colors.textSecondary,
+    color: 'rgba(241, 245, 249, 0.92)',
     marginTop: 6,
     marginBottom: 16,
     lineHeight: 20,
     fontSize: 14,
+    textShadowColor: 'rgba(0, 0, 0, 0.65)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   cta: {
     alignSelf: 'flex-start',
@@ -710,6 +767,83 @@ const styles = StyleSheet.create({
     marginTop: 3,
     fontWeight: '500',
     lineHeight: 18,
+  },
+  obdEntryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1.5,
+    borderColor: theme.colors.primarySubtle,
+    padding: 15,
+    marginBottom: 18,
+    gap: 12,
+    ...theme.shadows.card,
+  },
+  obdEntryIconWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: theme.colors.primaryLight,
+    borderWidth: 1,
+    borderColor: theme.colors.primarySubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  obdBluetoothBadge: {
+    position: 'absolute',
+    bottom: -3,
+    right: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: theme.colors.primary,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  obdEntryTextWrap: {
+    flex: 1,
+  },
+  obdEntryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  obdEntryTitle: {
+    color: theme.colors.text,
+    fontSize: 15.5,
+    fontWeight: '800',
+  },
+  obdEntryPill: {
+    backgroundColor: theme.colors.primaryLight,
+    borderColor: theme.colors.primarySubtle,
+    borderWidth: 1,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+  },
+  obdEntryPillText: {
+    color: theme.colors.primaryDark,
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  obdEntrySubtitle: {
+    color: theme.colors.textSecondary,
+    fontSize: 12.5,
+    marginTop: 3,
+    fontWeight: '500',
+  },
+  obdEntryArrow: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: theme.colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   grid: {
     flexDirection: 'row',

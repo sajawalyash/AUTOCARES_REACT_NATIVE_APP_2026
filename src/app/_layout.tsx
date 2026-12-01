@@ -1,10 +1,12 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, useRouter, type Href } from 'expo-router';
+import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { CustomAlertModal } from '@/components/custom-alert';
-import { AuthProvider } from '@/providers/auth-provider';
+import { isPasswordRecoveryUrl } from '@/lib/auth-recovery';
+import { AuthProvider, useAuth } from '@/providers/auth-provider';
 import { NotificationProvider } from '@/providers/notification-provider';
 import { AppThemeProvider, useAppTheme } from '@/providers/theme-provider';
 
@@ -13,6 +15,31 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function RootNavigation() {
   const { isDark, theme } = useAppTheme();
+  const { processRecoveryUrl, isPasswordRecovery } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
+    const subscription = Linking.addEventListener('url', async ({ url }) => {
+      if (!url || !isPasswordRecoveryUrl(url)) return;
+      await processRecoveryUrl(url);
+      if (pathnameRef.current !== '/reset-password') {
+        router.replace('/reset-password' as Href);
+      }
+    });
+    return () => subscription.remove();
+  }, [processRecoveryUrl, router]);
+
+  useEffect(() => {
+    if (isPasswordRecovery && pathname !== '/reset-password') {
+      router.replace('/reset-password' as Href);
+    }
+  }, [isPasswordRecovery, pathname, router]);
 
   const navigationTheme = useMemo(
     () => {
@@ -44,6 +71,9 @@ function RootNavigation() {
         <Stack.Screen name="index" />
         <Stack.Screen name="login" />
         <Stack.Screen name="register" />
+        <Stack.Screen name="forgot-password" />
+        <Stack.Screen name="reset-password" />
+        <Stack.Screen name="change-password" />
         <Stack.Screen name="(customer)" />
         <Stack.Screen name="(mechanic)" />
         <Stack.Screen name="(admin)" />

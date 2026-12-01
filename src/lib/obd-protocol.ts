@@ -21,12 +21,14 @@ export type ObdAdapter = {
   id: string;
   name: string;
   transport: 'ble' | 'classic';
+  paired?: boolean;
 };
 
 export type ObdDashboard = {
   readings: ObdReading[];
   codes: ObdCode[];
   codeStatus: Record<ObdCode['status'], boolean>;
+  supportedPids: string[];
 };
 
 export const BLE_SERIAL_PROFILES = [
@@ -52,7 +54,7 @@ const pidNames: Record<string, { name: string; unit: string }> = {
   '0F': { name: 'Intake air temperature', unit: '°C' },
   '11': { name: 'Throttle position', unit: '%' },
   '2F': { name: 'Fuel level', unit: '%' },
-  '42': { name: 'Control module voltage', unit: 'V' },
+  '42': { name: 'Battery / module voltage', unit: 'V' },
 };
 
 const fuelSystemStates: Record<number, string> = {
@@ -62,6 +64,14 @@ const fuelSystemStates: Record<number, string> = {
   8: 'Open loop (system fault)',
   16: 'Closed loop (fault with at least one oxygen sensor)',
 };
+
+export function parseAdapterVoltage(response: string): number | null {
+  const match = response.toUpperCase().match(/(\d{1,2}(?:\.\d{1,2})?)\s*V/);
+  if (!match) return null;
+  const voltage = Number.parseFloat(match[1]);
+  if (!Number.isFinite(voltage) || voltage < 5 || voltage > 24) return null;
+  return Math.round(voltage * 100) / 100;
+}
 
 export async function initializeElm(
   exchange: (command: string) => Promise<string>
@@ -99,6 +109,20 @@ export async function readObdDashboard(
     }
   }
 
+  // Fallback to read-only ELM327 adapter voltage (ATRV) when ECU does not expose PID 42
+  if (!readings.some((r) => r.pid === '42')) {
+    try {
+      const voltageRaw = await exchange('ATRV');
+      const voltage = parseAdapterVoltage(voltageRaw);
+      if (voltage !== null) {
+        readings.push({ pid: '42', ...pidNames['42'], value: voltage });
+        supported.add('42');
+      }
+    } catch {
+      // Adapter voltage unavailable; leave unsupported/missing
+    }
+  }
+
   const codes: ObdCode[] = [];
   const codeStatus: Record<ObdCode['status'], boolean> = {
     stored: false,
@@ -113,12 +137,18 @@ export async function readObdDashboard(
     const response = await exchange(mode.command);
     codeStatus[mode.status] = hasResponseHeader(response, mode.header);
     responseBytes(response, mode.header).forEach((code) => {
-      if (!codes.some((existing) => existing.code === code)) {
+      if (!codes.some((existing) => existing.code === code && existing.status === mode.status)) {
         codes.push({ code, status: mode.status });
       }
     });
   }
-  return { readings, codes, codeStatus };
+
+  return {
+    readings,
+    codes,
+    codeStatus,
+    supportedPids: Array.from(supported),
+  };
 }
 
 export function formatObdReading(reading: ObdReading): string {
@@ -132,22 +162,38 @@ export function formatObdReading(reading: ObdReading): string {
   return `${reading.value} ${reading.unit}`.trim();
 }
 
+function findHeaderIndex(bytes: string[], expectedHeader: string): { index: number; headerLength: number } {
+  const upper = expectedHeader.toUpperCase();
+  if (upper.length === 2) {
+    const index = bytes.findIndex((byte) => byte === upper);
+    return { index, headerLength: 1 };
+  }
+  const firstByte = upper.slice(0, 2);
+  const secondByte = upper.slice(2, 4);
+  const index = bytes.findIndex((byte, i) => byte === firstByte && bytes[i + 1] === secondByte);
+  return { index, headerLength: 2 };
+}
+
 function responseBytes(response: string, expectedHeader: string): string[] {
   const bytes = response.toUpperCase().match(/\b[0-9A-F]{2}\b/g) ?? [];
-  const headerIndex = bytes.findIndex((byte, index) =>
-    byte === expectedHeader.slice(0, 2) && bytes[index + 1] === expectedHeader.slice(2)
-  );
+  const { index: headerIndex, headerLength } = findHeaderIndex(bytes, expectedHeader);
   if (headerIndex < 0) return [];
-  const data = bytes.slice(headerIndex + 2);
-  if (['43', '47', '4A'].includes(expectedHeader)) {
+  const data = bytes.slice(headerIndex + headerLength);
+  if (['43', '47', '4A'].includes(expectedHeader.toUpperCase())) {
+    const dtcBytes =
+      data.length % 2 === 1 && Number.parseInt(data[0], 16) * 2 === data.length - 1
+        ? data.slice(1)
+        : data;
     const codes: string[] = [];
-    for (let index = 0; index + 1 < data.length; index += 2) {
-      const first = Number.parseInt(data[index], 16);
-      const second = Number.parseInt(data[index + 1], 16);
+    for (let index = 0; index + 1 < dtcBytes.length; index += 2) {
+      const first = Number.parseInt(dtcBytes[index], 16);
+      const second = Number.parseInt(dtcBytes[index + 1], 16);
       if (first === 0 && second === 0) continue;
       const prefix = 'PBCU'[(first & 0xc0) >> 6];
       const digit = ((first & 0x30) >> 4).toString();
-      codes.push(`${prefix}${digit}${(first & 0x0f).toString(16).toUpperCase()}${data[index + 1]}`);
+      codes.push(
+        `${prefix}${digit}${(first & 0x0f).toString(16).toUpperCase()}${dtcBytes[index + 1]}`
+      );
     }
     return codes;
   }
@@ -156,9 +202,7 @@ function responseBytes(response: string, expectedHeader: string): string[] {
 
 function hasResponseHeader(response: string, expectedHeader: string): boolean {
   const bytes = response.toUpperCase().match(/\b[0-9A-F]{2}\b/g) ?? [];
-  return bytes.some((byte, index) =>
-    byte === expectedHeader.slice(0, 2) && bytes[index + 1] === expectedHeader.slice(2)
-  );
+  return findHeaderIndex(bytes, expectedHeader).index >= 0;
 }
 
 function parseSupportedPids(response: string, base: string): string[] {

@@ -10,12 +10,26 @@ import {
   type ObdDashboard,
 } from './obd-protocol';
 
-export type { ObdAdapter, ObdCode, ObdReading, ObdReport } from './obd-protocol';
+export type { ObdAdapter, ObdCode, ObdDashboard, ObdReading, ObdReport } from './obd-protocol';
 export { formatObdReading };
 
-const manager = new BleManager();
+let managerInstance: BleManager | null = null;
 
-async function ensureBluetoothReady(): Promise<void> {
+function getManager(): BleManager {
+  if (!managerInstance) {
+    try {
+      managerInstance = new BleManager();
+    } catch {
+      throw new Error(
+        'Native BLE is unavailable in Expo Go. Build and run an AutoCares iOS development build to connect to BLE OBD-II adapters.'
+      );
+    }
+  }
+  return managerInstance;
+}
+
+async function ensureBluetoothReady(): Promise<BleManager> {
+  const manager = getManager();
   const state = await manager.state();
   if (state === State.Unauthorized) {
     throw new Error('Bluetooth access is denied. Allow AutoCares Bluetooth access in iOS Settings.');
@@ -26,14 +40,20 @@ async function ensureBluetoothReady(): Promise<void> {
   if (state !== State.PoweredOn) {
     throw new Error('Turn on Bluetooth to scan for or connect to a BLE OBD-II adapter.');
   }
+  return manager;
 }
 
 export function getBluetoothSupport(): { supported: boolean; secure: boolean } {
-  return { supported: true, secure: true };
+  try {
+    getManager();
+    return { supported: true, secure: true };
+  } catch {
+    return { supported: false, secure: true };
+  }
 }
 
 export async function listObdAdapters(): Promise<ObdAdapter[]> {
-  await ensureBluetoothReady();
+  const manager = await ensureBluetoothReady();
   const devices = new Map<string, ObdAdapter>();
   let scanError: Error | null = null;
   await manager.startDeviceScan(null, null, (error, device) => {
@@ -49,14 +69,17 @@ export async function listObdAdapters(): Promise<ObdAdapter[]> {
       transport: 'ble',
     });
   });
-  await new Promise((resolve) => setTimeout(resolve, 8000));
+  await new Promise((resolve) => setTimeout(resolve, 6000));
   await manager.stopDeviceScan();
   if (scanError) throw scanError;
   return [...devices.values()].sort((first, second) => first.name.localeCompare(second.name));
 }
 
+export const discoverObdAdapters = listObdAdapters;
+
 export class ObdConnection {
   readonly deviceName: string;
+  private readonly manager: BleManager;
   private readonly device: Device;
   private readonly profile: (typeof BLE_SERIAL_PROFILES)[number];
   private readonly notificationSubscription: Subscription;
@@ -68,10 +91,12 @@ export class ObdConnection {
   private locked = false;
 
   private constructor(
+    manager: BleManager,
     device: Device,
     profile: (typeof BLE_SERIAL_PROFILES)[number],
     onDisconnected: () => void
   ) {
+    this.manager = manager;
     this.device = device;
     this.profile = profile;
     this.deviceName = device.name || device.localName || 'BLE OBD-II adapter';
@@ -101,7 +126,7 @@ export class ObdConnection {
 
   static async connect(onDisconnected: () => void, adapterId?: string): Promise<ObdConnection> {
     if (!adapterId) throw new Error('Select a BLE adapter from the device list before connecting.');
-    await ensureBluetoothReady();
+    const manager = await ensureBluetoothReady();
     let device: Device | null = null;
     let connection: ObdConnection | null = null;
     try {
@@ -115,13 +140,15 @@ export class ObdConnection {
         );
         if (!serviceExists) continue;
         const characteristics = await device.characteristicsForService(profile.service);
-        const writable = characteristics.some((item) =>
-          item.uuid.toLowerCase() === profile.write &&
-          (item.isWritableWithResponse || item.isWritableWithoutResponse)
+        const writable = characteristics.some(
+          (item) =>
+            item.uuid.toLowerCase() === profile.write &&
+            (item.isWritableWithResponse || item.isWritableWithoutResponse)
         );
-        const notifiable = characteristics.some((item) =>
-          item.uuid.toLowerCase() === profile.notify &&
-          (item.isNotifiable || item.isIndicatable)
+        const notifiable = characteristics.some(
+          (item) =>
+            item.uuid.toLowerCase() === profile.notify &&
+            (item.isNotifiable || item.isIndicatable)
         );
         if (writable && notifiable) {
           selectedProfile = profile;
@@ -133,7 +160,7 @@ export class ObdConnection {
           'This adapter does not expose a supported BLE serial profile (FFE0/FFE1 or Nordic UART).'
         );
       }
-      const established = new ObdConnection(device, selectedProfile, onDisconnected);
+      const established = new ObdConnection(manager, device, selectedProfile, onDisconnected);
       connection = established;
       await initializeElm((command) => established.exchange(command));
       return established;
@@ -149,7 +176,7 @@ export class ObdConnection {
     this.rejectWaiting?.(new Error('OBD-II adapter disconnected.'));
     this.notificationSubscription.remove();
     this.disconnectSubscription.remove();
-    void manager.cancelDeviceConnection(this.device.id);
+    void this.manager.cancelDeviceConnection(this.device.id);
   }
 
   async readDashboard(): Promise<ObdDashboard> {
@@ -163,7 +190,7 @@ export class ObdConnection {
   }
 
   private async exchange(command: string): Promise<string> {
-    if (!(await manager.isDeviceConnected(this.device.id))) {
+    if (!(await this.manager.isDeviceConnected(this.device.id))) {
       throw new Error('OBD-II adapter disconnected.');
     }
     this.responseBuffer = '';
@@ -186,24 +213,26 @@ export class ObdConnection {
       };
     });
     try {
-      await manager.writeCharacteristicWithResponseForDevice(
-        this.device.id,
-        this.profile.service,
-        this.profile.write,
-        Buffer.from(`${command}\r`, 'utf8').toString('base64')
-      ).catch(async (error: unknown) => {
-        const characteristics = await this.device.characteristicsForService(this.profile.service);
-        const canWriteWithoutResponse = characteristics.some((item) =>
-          item.uuid.toLowerCase() === this.profile.write && item.isWritableWithoutResponse
-        );
-        if (!canWriteWithoutResponse) throw error;
-        await manager.writeCharacteristicWithoutResponseForDevice(
+      await this.manager
+        .writeCharacteristicWithResponseForDevice(
           this.device.id,
           this.profile.service,
           this.profile.write,
           Buffer.from(`${command}\r`, 'utf8').toString('base64')
-        );
-      });
+        )
+        .catch(async (error: unknown) => {
+          const characteristics = await this.device.characteristicsForService(this.profile.service);
+          const canWriteWithoutResponse = characteristics.some(
+            (item) => item.uuid.toLowerCase() === this.profile.write && item.isWritableWithoutResponse
+          );
+          if (!canWriteWithoutResponse) throw error;
+          await this.manager.writeCharacteristicWithoutResponseForDevice(
+            this.device.id,
+            this.profile.service,
+            this.profile.write,
+            Buffer.from(`${command}\r`, 'utf8').toString('base64')
+          );
+        });
       return await response;
     } catch (error) {
       this.waiting = null;

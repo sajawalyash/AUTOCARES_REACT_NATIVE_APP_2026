@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import AdminSubscreenHeader from '@/components/admin-subscreen-header';
+import { ChangePasswordMenuItem } from '@/components/change-password-menu-item';
 import { ThemeSelector } from '@/components/theme-selector';
 import { Card, Screen } from '@/components/ui';
 import { customAlert } from '../../components/custom-alert';
@@ -66,6 +67,9 @@ export default function AdminProfile() {
 
         {/* Theme Preference */}
         <ThemeSelector />
+
+        {/* Account Security */}
+        <ChangePasswordMenuItem />
 
         <Text style={[styles.sectionTitle, { color: appTheme.colors.muted }]}>Platform Navigation</Text>
 

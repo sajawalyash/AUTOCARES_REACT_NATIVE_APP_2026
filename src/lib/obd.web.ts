@@ -7,7 +7,7 @@ import {
   type ObdDashboard,
 } from './obd-protocol';
 
-export type { ObdAdapter, ObdCode, ObdReading, ObdReport } from './obd-protocol';
+export type { ObdAdapter, ObdCode, ObdDashboard, ObdReading, ObdReport } from './obd-protocol';
 export { formatObdReading };
 
 type BluetoothCharacteristicLike = {
@@ -60,6 +60,8 @@ export function getBluetoothSupport(): { supported: boolean; secure: boolean } {
 export async function listObdAdapters(): Promise<ObdAdapter[]> {
   throw new Error('Choose an adapter using the browser Bluetooth device picker.');
 }
+
+export const discoverObdAdapters = listObdAdapters;
 
 export class ObdConnection {
   readonly deviceName: string;

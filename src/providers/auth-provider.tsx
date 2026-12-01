@@ -1,4 +1,5 @@
 import { Session, User } from '@supabase/supabase-js';
+import * as Linking from 'expo-linking';
 import {
   createContext,
   PropsWithChildren,
@@ -6,9 +7,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
+import {
+  establishRecoverySessionFromUrl,
+  isPasswordRecoveryUrl,
+} from '../lib/auth-recovery';
 import { fetchProfile } from '../lib/profiles';
 import { unregisterPushToken } from '../lib/push-notifications';
 import { supabase } from '../lib/supabase';
@@ -16,6 +22,7 @@ import type { MechanicType, Profile, UserRole, VehicleType } from '../lib/types'
 
 export type { UserRole };
 export type SignUpRole = Exclude<UserRole, 'admin'>;
+export type RecoveryStatus = 'idle' | 'verifying' | 'ready' | 'error';
 
 type AuthContextValue = {
   session: Session | null;
@@ -23,6 +30,11 @@ type AuthContextValue = {
   profile: Profile | null;
   role: UserRole | null;
   isLoading: boolean;
+  isPasswordRecovery: boolean;
+  recoveryStatus: RecoveryStatus;
+  recoveryError: string | null;
+  processRecoveryUrl: (url: string) => Promise<boolean>;
+  clearRecoveryState: () => void;
   refreshProfile: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (input: {
@@ -54,6 +66,49 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryStatus>('idle');
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const lastProcessedUrlRef = useRef<string | null>(null);
+
+  const clearRecoveryState = useCallback(() => {
+    setIsPasswordRecovery(false);
+    setRecoveryStatus('idle');
+    setRecoveryError(null);
+  }, []);
+
+  const processRecoveryUrl = useCallback(async (url: string): Promise<boolean> => {
+    if (!url || !isPasswordRecoveryUrl(url)) {
+      return false;
+    }
+
+    if (lastProcessedUrlRef.current === url) {
+      return true;
+    }
+    lastProcessedUrlRef.current = url;
+
+    setRecoveryStatus('verifying');
+    setRecoveryError(null);
+
+    const result = await establishRecoverySessionFromUrl(url);
+    if (result.status === 'ready') {
+      setIsPasswordRecovery(true);
+      setRecoveryStatus('ready');
+      setRecoveryError(null);
+      return true;
+    }
+
+    if (result.status === 'error') {
+      setIsPasswordRecovery(false);
+      setRecoveryStatus('error');
+      setRecoveryError(
+        result.error || 'This password reset link is invalid or has expired. Please request a new one.'
+      );
+      return true;
+    }
+
+    return false;
+  }, []);
 
   const loadProfile = useCallback(async (userId: string | undefined) => {
     if (!userId) {
@@ -76,36 +131,60 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let isMounted = true;
 
-    supabase.auth
-      .getSession()
-      .then(async ({ data }) => {
+    async function initAuth() {
+      try {
+        const initialUrl = await Linking.getInitialURL().catch(() => null);
+        if (isMounted && initialUrl && isPasswordRecoveryUrl(initialUrl)) {
+          await processRecoveryUrl(initialUrl);
+        }
+
+        const { data } = await supabase.auth.getSession();
         if (!isMounted) return;
         setSession(data?.session ?? null);
         await loadProfile(data?.session?.user?.id);
-        if (isMounted) setIsLoading(false);
-      })
-      .catch((err) => {
+      } catch (err) {
         console.warn('Could not restore auth session:', err);
         if (isMounted) {
           setSession(null);
-          setIsLoading(false);
         }
-      });
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    }
+
+    initAuth();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+        setRecoveryStatus('ready');
+        setRecoveryError(null);
+      } else if (event === 'SIGNED_OUT') {
+        setIsPasswordRecovery(false);
+      }
+
       setSession(nextSession);
       loadProfile(nextSession?.user?.id).finally(() => {
         if (isMounted) setIsLoading(false);
       });
     });
 
+    const linkingSubscription = Linking.addEventListener('url', ({ url }) => {
+      if (url && isPasswordRecoveryUrl(url)) {
+        processRecoveryUrl(url).catch((err) => {
+          console.warn('Failed to process recovery link:', err);
+        });
+      }
+    });
+
     return () => {
       isMounted = false;
       subscription.unsubscribe();
+      linkingSubscription.remove();
     };
-  }, [loadProfile]);
+  }, [loadProfile, processRecoveryUrl]);
 
   const value = useMemo<AuthContextValue>(() => {
     const user = session?.user ?? null;
@@ -117,9 +196,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
       profile,
       role,
       isLoading,
+      isPasswordRecovery,
+      recoveryStatus,
+      recoveryError,
+      processRecoveryUrl,
+      clearRecoveryState,
       refreshProfile,
       async signIn(email, password) {
         setIsLoading(true);
+        clearRecoveryState();
         try {
           const { data, error } = await supabase.auth.signInWithPassword({
             email: email.trim(),
@@ -199,6 +284,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
       async signOut() {
         try {
+          clearRecoveryState();
           if (session?.user?.id) {
             await unregisterPushToken(session.user.id).catch(() => {});
           }
@@ -211,7 +297,18 @@ export function AuthProvider({ children }: PropsWithChildren) {
         }
       },
     };
-  }, [session, profile, isLoading, refreshProfile, loadProfile]);
+  }, [
+    session,
+    profile,
+    isLoading,
+    isPasswordRecovery,
+    recoveryStatus,
+    recoveryError,
+    processRecoveryUrl,
+    clearRecoveryState,
+    refreshProfile,
+    loadProfile,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

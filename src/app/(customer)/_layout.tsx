@@ -77,8 +77,8 @@ export default function CustomerLayout() {
         <Stack.Screen
           name="obd-ii"
           options={{
-            headerShown: true,
-            title: 'OBD-II Diagnostics',
+            headerShown: false,
+            title: 'Vehicle Diagnostics',
           }}
         />
       </Stack>

@@ -11,11 +11,13 @@ import { roleHome, useAuth } from '../providers/auth-provider';
 let hasShownSplash = false;
 
 export default function Index() {
-  const { session, role, isLoading } = useAuth();
+  const { session, role, isLoading, isPasswordRecovery, recoveryStatus } = useAuth();
   const [splashFinished, setSplashFinished] = useState(hasShownSplash);
 
-  // Auth readiness: true when Supabase has resolved session and role
-  const isAuthReady = !isLoading && (!session || Boolean(role));
+  // Auth readiness: true when Supabase has resolved session and role (or recovery flow is active)
+  const isAuthReady =
+    !isLoading &&
+    (isPasswordRecovery || recoveryStatus === 'error' || !session || Boolean(role));
 
   const handleSplashFinish = useCallback(() => {
     hasShownSplash = true;
@@ -47,6 +49,11 @@ export default function Index() {
         <ActivityIndicator size="large" color={theme.colors.blue} />
       </View>
     );
+  }
+
+  // Active password recovery flow -> route straight to reset-password screen
+  if (isPasswordRecovery || recoveryStatus === 'verifying' || recoveryStatus === 'error') {
+    return <Redirect href={'/reset-password' as Href} />;
   }
 
   // Unauthenticated user -> Navigate to login
