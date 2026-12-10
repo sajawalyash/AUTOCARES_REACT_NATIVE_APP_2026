@@ -40,3 +40,11 @@ export async function markAllNotificationsRead(userId: string) {
     .eq('is_read', false);
   return { error: error?.message ?? null };
 }
+
+export async function deleteAllNotifications(userId: string) {
+  const { error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('user_id', userId);
+  return { error: error?.message ?? null };
+}

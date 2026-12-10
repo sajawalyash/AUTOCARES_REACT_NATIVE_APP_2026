@@ -1,4 +1,5 @@
 import { createNotification } from './notifications';
+import { dispatchUserPushNotification } from './push-notifications';
 import { supabase } from './supabase';
 import type { PaymentRecord, PaymentType, ServiceRequest } from './types';
 import { FIXED_DIAGNOSIS_FEE } from './types';
@@ -61,10 +62,24 @@ export async function submitRepairCharges(
 
   if (!error && data) {
     const totalPayable = (data.diagnosis_fee ?? FIXED_DIAGNOSIS_FEE) + repairCharges;
+    const title = 'Repair charges submitted';
+    const body = `Mechanic submitted repair charges: ${formatPKR(repairCharges)}. Total payable (with ${formatPKR(data.diagnosis_fee ?? FIXED_DIAGNOSIS_FEE)} diagnosis fee): ${formatPKR(totalPayable)}.`;
     await createNotification({
       user_id: data.customer_id,
-      title: 'Repair charges submitted',
-      body: `Mechanic submitted repair charges: ${formatPKR(repairCharges)}. Total payable (with ${formatPKR(data.diagnosis_fee ?? FIXED_DIAGNOSIS_FEE)} diagnosis fee): ${formatPKR(totalPayable)}.`,
+      title,
+      body,
+      data: { requestId: data.id },
+    });
+
+    dispatchUserPushNotification({
+      recipientId: data.customer_id,
+      requestId: data.id,
+      customerId: data.customer_id,
+      title,
+      body,
+      data: { requestId: data.id, event: 'repair_charges' },
+    }).catch((pushErr) => {
+      console.warn('[Payments] Repair charges push dispatch failed:', pushErr);
     });
   }
 

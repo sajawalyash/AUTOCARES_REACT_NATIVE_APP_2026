@@ -1,7 +1,8 @@
 import { Avatar } from '../../../components/avatar';
+import CustomerLocationText from '../../../components/customer-location-text';
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import AutoCaresLogo from '../../../components/autocares-logo';
@@ -15,10 +16,12 @@ import {
   listPendingRequestsForMechanic,
   rejectRequest,
 } from '../../../lib/requests';
+import { supabase } from '../../../lib/supabase';
 import { distanceKm, etaMinutesFromDistance } from '../../../lib/geo';
 import { getCurrentCoords } from '../../../lib/location';
 import {
-  normalizePhoneNumber,
+  formatDisplayPhone,
+  openWhatsAppChat,
   openWhatsAppSupport,
 } from '../../../lib/whatsapp';
 import { theme } from '../../../constants/autocares-theme';
@@ -54,6 +57,33 @@ export default function MechanicHome() {
       load();
     }, [load])
   );
+
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  useEffect(() => {
+    if (!user) return;
+    const channel = supabase
+      .channel(`mechanic-dashboard-live:${user.id}_${Date.now()}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'service_requests',
+        },
+        () => {
+          loadRef.current();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user]);
 
   const activeJobs = useMemo(() => {
     return jobs.filter((j) => ['accepted', 'on_the_way', 'en_route', 'arrived', 'in_progress'].includes(j.status));
@@ -248,14 +278,11 @@ export default function MechanicHome() {
             </View>
 
             {pending.slice(0, 3).map((item) => {
-              const customerPhone = item.profiles?.phone ? normalizePhoneNumber(item.profiles.phone).formatted : null;
-              const displayPhone = customerPhone
-                ? customerPhone.startsWith('92')
-                  ? `0${customerPhone.slice(2, 5)} ${customerPhone.slice(5)}`
-                  : customerPhone
-                : 'Phone not provided';
+              const customerName = item.customer_name || item.profiles?.full_name || 'Customer';
+              const customerPhoneRaw = item.customer_phone || item.profiles?.phone;
+              const displayPhone = formatDisplayPhone(customerPhoneRaw);
               const vehicleLabelStr = item.vehicles
-                ? `${item.vehicles.vehicle_type ? `[${item.vehicles.vehicle_type}] ` : ''}${item.vehicles.make} ${item.vehicles.model}`
+                ? `${item.vehicles.vehicle_type ? `[${item.vehicles.vehicle_type}] ` : ''}${item.vehicles.make} ${item.vehicles.model}`.trim()
                 : 'Vehicle details pending';
 
               return (
@@ -277,29 +304,68 @@ export default function MechanicHome() {
 
                   <View style={{ height: 1, backgroundColor: '#F1F5F9', marginVertical: 8 }} />
 
-                  <Text style={{ fontSize: 13, color: '#1E293B', marginBottom: 2 }}>
-                    👤 <Text style={{ fontWeight: '700' }}>{item.profiles?.full_name ?? 'Customer'}</Text> · 📞 {displayPhone}
-                  </Text>
-                  <Text style={{ fontSize: 12.5, color: '#475569', marginBottom: 2 }}>
-                    🚗 {vehicleLabelStr}
+                  {/* Customer Profile Picture, Name & WhatsApp Number */}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                      <Avatar url={item.profiles?.avatar_url} name={customerName} size={42} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }} numberOfLines={1}>
+                          {customerName}
+                        </Text>
+                        <Text selectable style={{ fontSize: 12.5, fontWeight: '700', color: '#15803D', marginTop: 1 }}>
+                          WhatsApp: {displayPhone}
+                        </Text>
+                      </View>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        openWhatsAppChat({
+                          phone: customerPhoneRaw,
+                          participantName: customerName,
+                          role: 'mechanic',
+                          requestId: item.id,
+                        })
+                      }
+                      style={({ pressed }) => [
+                        {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          backgroundColor: '#25D366',
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: 9999,
+                        },
+                        pressed && styles.btnPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Coordinate with ${customerName} on WhatsApp`}>
+                      <FontAwesome name="whatsapp" size={13} color="#FFFFFF" />
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#FFFFFF' }}>WhatsApp</Text>
+                    </Pressable>
+                  </View>
+
+                  {/* Customer Current Location */}
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginBottom: 4 }}>
+                    <Ionicons name="location" size={14} color="#0284C7" style={{ marginTop: 1 }} />
+                    <CustomerLocationText
+                      latitude={item.customer_lat}
+                      longitude={item.customer_lng}
+                      address={item.customer_address}
+                      mechanicLat={mechanic?.latitude}
+                      mechanicLng={mechanic?.longitude}
+                      style={{ fontSize: 12, color: '#0284C7', fontWeight: '600', flex: 1, lineHeight: 17 }}
+                    />
+                  </View>
+
+                  <Text style={{ fontSize: 12.5, color: '#475569', marginBottom: 4 }}>
+                    🚗 {vehicleLabelStr} · Diagnosis: Rs. 300
                   </Text>
                   {item.description ? (
-                    <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 4 }} numberOfLines={2}>
+                    <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 8 }} numberOfLines={2}>
                       💬 {item.description}
                     </Text>
                   ) : null}
-                  {(() => {
-                    let distanceStr = item.customer_lat != null ? `Location: ${item.customer_lat.toFixed(4)}, ${item.customer_lng?.toFixed(4)}` : 'Location shared';
-                    if (mechanic?.latitude != null && mechanic?.longitude != null && item.customer_lat != null && item.customer_lng != null) {
-                      const km = distanceKm(mechanic.latitude, mechanic.longitude, item.customer_lat, item.customer_lng);
-                      distanceStr = `${km.toFixed(1)} km away (~${etaMinutesFromDistance(km)} mins)`;
-                    }
-                    return (
-                      <Text style={{ fontSize: 12, color: '#0284C7', fontWeight: '600', marginBottom: 8 }}>
-                        📍 {distanceStr} · Diagnosis: Rs. 300
-                      </Text>
-                    );
-                  })()}
 
                   {/* Accept / Reject Buttons */}
                   <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -343,12 +409,15 @@ export default function MechanicHome() {
                   compact
                   role="mechanic"
                   requestId={activeJob.id}
-                  phone={activeJob.profiles?.phone}
-                  participantName={activeJob.profiles?.full_name}
+                  phone={activeJob.customer_phone || activeJob.profiles?.phone}
+                  participantName={activeJob.customer_name || activeJob.profiles?.full_name}
                   avatarUrl={activeJob.profiles?.avatar_url}
                   vehicleType={activeJob.vehicles?.vehicle_type}
                   vehicleDetails={activeJob.vehicles ? vehicleLabel(activeJob.vehicles) : null}
                   problemDescription={activeJob.description || activeJob.problem_type}
+                  customerLat={activeJob.customer_lat}
+                  customerLng={activeJob.customer_lng}
+                  customerAddress={activeJob.customer_address}
                   locationText={
                     activeJob.customer_lat != null
                       ? `GPS: ${activeJob.customer_lat.toFixed(4)}, ${activeJob.customer_lng?.toFixed(4)}`

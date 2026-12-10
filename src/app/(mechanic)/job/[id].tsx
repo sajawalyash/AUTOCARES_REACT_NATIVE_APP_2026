@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Card,
@@ -16,6 +16,7 @@ import {
   Title,
 } from '../../../components/ui';
 import { customAlert } from '../../../components/custom-alert';
+import CustomerLocationText from '../../../components/customer-location-text';
 import { theme } from '../../../constants/autocares-theme';
 import WhatsAppContactCard from '../../../components/whatsapp-contact-card';
 import AdminSupportCard from '../../../components/admin-support-card';
@@ -33,6 +34,7 @@ import {
 } from '../../../lib/requests';
 import type { RequestStatus, ServiceRequest } from '../../../lib/types';
 import { FIXED_DIAGNOSIS_FEE, vehicleLabel } from '../../../lib/types';
+import { formatDisplayPhone, openWhatsAppChat } from '../../../lib/whatsapp';
 import { useAuth } from '../../../providers/auth-provider';
 
 export default function JobDetailScreen() {
@@ -180,6 +182,9 @@ export default function JobDetailScreen() {
   const totalPayable = diagnosisFee + numericCost;
   const diagnosisPaid = job.diagnosis_payment_status === 'paid';
   const repairPaid = job.repair_payment_status === 'paid';
+  const customerName = job.customer_name || job.profiles?.full_name || 'Customer';
+  const customerPhone = job.customer_phone || job.profiles?.phone;
+  const displayCustomerPhone = formatDisplayPhone(customerPhone, 'Not provided');
 
   return (
     <Screen>
@@ -187,7 +192,7 @@ export default function JobDetailScreen() {
         <View style={styles.topStatusRow}>
           <View style={{ flex: 1 }}>
             <Title>{problemLabels[job.problem_type]}</Title>
-            <Subtitle>Customer: {job.profiles?.full_name ?? 'Driver'}</Subtitle>
+            <Subtitle>Customer: {customerName}</Subtitle>
           </View>
           <StatusBadge status={job.status} />
         </View>
@@ -195,17 +200,20 @@ export default function JobDetailScreen() {
         <ErrorText message={error} />
         <ErrorText message={categoryError} />
 
-        {/* Customer WhatsApp & Direct Phone Contact */}
+        {/* Customer WhatsApp Coordination & Phone Visibility */}
         {['accepted', 'on_the_way', 'en_route', 'arrived', 'in_progress', 'completed'].includes(job.status) && (
           <WhatsAppContactCard
             role="mechanic"
             requestId={job.id}
-            phone={job.profiles?.phone}
-            participantName={job.profiles?.full_name}
+            phone={customerPhone}
+            participantName={customerName}
             avatarUrl={job.profiles?.avatar_url}
             vehicleType={job.vehicles?.vehicle_type}
             vehicleDetails={job.vehicles ? vehicleLabel(job.vehicles) : null}
             problemDescription={job.description || problemLabels[job.problem_type]}
+            customerLat={job.customer_lat}
+            customerLng={job.customer_lng}
+            customerAddress={job.customer_address}
             locationText={
               job.customer_lat != null
                 ? `${job.customer_lat.toFixed(4)}, ${job.customer_lng?.toFixed(4)}`
@@ -218,11 +226,22 @@ export default function JobDetailScreen() {
         {/* Customer & Incident Details */}
         <Card style={styles.customerCard}>
           <Text style={styles.detailTitle}>Customer Details</Text>
-          <Pressable onPress={() => job.profiles?.phone ? Linking.openURL(`tel:${job.profiles.phone}`) : null} disabled={!job.profiles?.phone}>
-            <Text style={styles.detailLine}>
-              Phone: <Text style={{ fontWeight: '700', color: job.profiles?.phone ? '#15803D' : theme.colors.text, textDecorationLine: job.profiles?.phone ? 'underline' : 'none' }}>{job.profiles?.phone || 'Not provided'}</Text>
+          <Text selectable style={styles.detailLine}>
+            WhatsApp:{' '}
+            <Text selectable style={{ fontWeight: '700', color: customerPhone ? '#15803D' : theme.colors.text }}>
+              {displayCustomerPhone}
             </Text>
-          </Pressable>
+            {' '}(coordinate via WhatsApp)
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4, marginBottom: 3 }}>
+            <Text style={styles.detailLine}>Location:</Text>
+            <CustomerLocationText
+              latitude={job.customer_lat}
+              longitude={job.customer_lng}
+              address={job.customer_address}
+              style={[styles.detailLine, { flex: 1, fontWeight: '600', color: theme.colors.text }]}
+            />
+          </View>
           <Text style={styles.detailLine}>
             Vehicle Type: <Text style={{ fontWeight: '700', color: theme.colors.primaryDark }}>{(job.vehicles?.vehicle_type || 'Vehicle').toUpperCase()}</Text>
           </Text>
@@ -237,12 +256,17 @@ export default function JobDetailScreen() {
         {/* Action Buttons */}
         <View style={styles.actionsRow}>
           <OutlineButton label="Navigate via Google Maps" onPress={openNavigation} />
-          {job.profiles?.phone ? (
-            <OutlineButton
-              label={`Call Customer (${job.profiles.phone})`}
-              onPress={() => Linking.openURL(`tel:${job.profiles?.phone}`)}
-            />
-          ) : null}
+          <OutlineButton
+            label="Coordinate on WhatsApp"
+            onPress={() =>
+              openWhatsAppChat({
+                phone: customerPhone,
+                participantName: customerName,
+                role: 'mechanic',
+                requestId: job.id,
+              })
+            }
+          />
           <OutlineButton
             label={sharing ? 'Stop GPS Broadcast' : 'Broadcast Live GPS to Customer'}
             onPress={sharing ? stopSharing : startSharing}

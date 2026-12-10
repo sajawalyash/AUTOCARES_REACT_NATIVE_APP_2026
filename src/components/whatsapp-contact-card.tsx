@@ -2,12 +2,13 @@ import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from './avatar';
+import CustomerLocationText from './customer-location-text';
 import { theme } from '../constants/autocares-theme';
 import { useAppTheme } from '../providers/theme-provider';
 import {
   callParticipant,
+  formatDisplayPhone,
   getShortRequestRef,
-  normalizePhoneNumber,
   openWhatsAppChat,
   type WhatsAppContactRole,
 } from '../lib/whatsapp';
@@ -24,6 +25,9 @@ export interface WhatsAppContactCardProps {
   vehicleDetails?: string | null;
   problemDescription?: string | null;
   locationText?: string | null;
+  customerLat?: number | null;
+  customerLng?: number | null;
+  customerAddress?: string | null;
   status?: string;
   compact?: boolean;
 }
@@ -40,6 +44,9 @@ export default function WhatsAppContactCard({
   vehicleDetails,
   problemDescription,
   locationText,
+  customerLat,
+  customerLng,
+  customerAddress,
   status,
   compact = false,
 }: WhatsAppContactCardProps) {
@@ -57,12 +64,7 @@ export default function WhatsAppContactCard({
     !status ||
     ['accepted', 'on_the_way', 'en_route', 'arrived', 'in_progress', 'completed'].includes(status);
 
-  const { isValid, formatted } = normalizePhoneNumber(phone);
-  const displayPhone = isValid && formatted
-    ? formatted.startsWith('92')
-      ? `0${formatted.slice(2, 5)} ${formatted.slice(5)}`
-      : formatted
-    : phone || 'Phone not provided';
+  const displayPhone = formatDisplayPhone(phone);
 
   const isTwoWheeler =
     vehicleType?.toLowerCase().includes('bike') ||
@@ -96,12 +98,12 @@ export default function WhatsAppContactCard({
         {/* Header Block */}
         <View style={styles.compactHeaderRow}>
           <View style={styles.compactNameBlock}>
-            {avatarUrl ? (
-              <Avatar url={avatarUrl} name={targetLabel} size={38} />
+            {avatarUrl || !isCustomer ? (
+              <Avatar url={avatarUrl} name={targetLabel} size={40} />
             ) : (
               <View style={styles.avatarMini}>
                 <Ionicons
-                  name={isCustomer ? 'construct' : 'person'}
+                  name="construct"
                   size={16}
                   color={theme.colors.primaryDark}
                 />
@@ -121,7 +123,9 @@ export default function WhatsAppContactCard({
               <Text style={[styles.compactName, { color: appTheme.colors.text }]} numberOfLines={1}>
                 {targetLabel}
               </Text>
-              <Text style={[styles.compactPhoneText, { color: isDark ? '#94A3B8' : '#0F172A' }]}>📞 {displayPhone}</Text>
+              <Text selectable style={[styles.compactPhoneText, { color: isDark ? '#94A3B8' : '#0F172A' }]}>
+                {isCustomer ? `📞 ${displayPhone}` : `WhatsApp: ${displayPhone}`}
+              </Text>
             </View>
           </View>
 
@@ -151,33 +155,56 @@ export default function WhatsAppContactCard({
           </View>
         )}
 
-        {/* Action Buttons: Live WhatsApp Chat & Call */}
+        {/* Customer Location Row for Mechanic Compact View */}
+        {!isCustomer && (customerLat != null || customerAddress || locationText) && (
+          <View style={styles.compactLocationRow}>
+            <Ionicons name="location" size={13} color={theme.colors.orange} />
+            {customerLat != null || customerAddress ? (
+              <CustomerLocationText
+                latitude={customerLat}
+                longitude={customerLng}
+                address={customerAddress}
+                style={[styles.compactLocationText, { color: appTheme.colors.textSecondary }]}
+              />
+            ) : (
+              <Text selectable style={[styles.compactLocationText, { color: appTheme.colors.textSecondary }]} numberOfLines={2}>
+                {locationText}
+              </Text>
+            )}
+          </View>
+        )}
+
+        {/* Action Buttons: Provider coordinates via WhatsApp; Customer has WhatsApp & Call */}
         {isAcceptedOrActive ? (
           <View style={styles.compactButtonsRow}>
             <Pressable
               onPress={handleWhatsApp}
               style={({ pressed }) => [styles.whatsappBtn, pressed && styles.btnPressed]}
               accessibilityRole="button"
-              accessibilityLabel={`Chat with ${targetLabel} on WhatsApp`}>
+              accessibilityLabel={`Coordinate with ${targetLabel} on WhatsApp`}>
               <FontAwesome name="whatsapp" size={16} color="#FFFFFF" />
-              <Text style={styles.whatsappBtnText}>WhatsApp Chat</Text>
+              <Text style={styles.whatsappBtnText}>
+                {isCustomer ? 'WhatsApp Chat' : 'Coordinate on WhatsApp'}
+              </Text>
             </Pressable>
 
-            <Pressable
-              onPress={handleCall}
-              style={({ pressed }) => [
-                styles.callBtn,
-                {
-                  backgroundColor: isDark ? appTheme.colors.surfaceSubtle : '#FFFFFF',
-                  borderColor: isDark ? appTheme.colors.border : '#CBD5E1',
-                },
-                pressed && styles.btnPressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Call ${targetLabel}`}>
-              <Ionicons name="call" size={14} color={appTheme.colors.text} />
-              <Text style={[styles.callBtnText, { color: appTheme.colors.text }]}>Call Now</Text>
-            </Pressable>
+            {isCustomer && (
+              <Pressable
+                onPress={handleCall}
+                style={({ pressed }) => [
+                  styles.callBtn,
+                  {
+                    backgroundColor: isDark ? appTheme.colors.surfaceSubtle : '#FFFFFF',
+                    borderColor: isDark ? appTheme.colors.border : '#CBD5E1',
+                  },
+                  pressed && styles.btnPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Call ${targetLabel}`}>
+                <Ionicons name="call" size={14} color={appTheme.colors.text} />
+                <Text style={[styles.callBtnText, { color: appTheme.colors.text }]}>Call Now</Text>
+              </Pressable>
+            )}
           </View>
         ) : (
           <View style={[styles.awaitingNoticeBox, isDark && { backgroundColor: appTheme.colors.surfaceSubtle }]}>
@@ -201,12 +228,12 @@ export default function WhatsAppContactCard({
       ]}>
       {/* Header with Avatar & Details */}
       <View style={styles.cardHeader}>
-        {avatarUrl ? (
+        {avatarUrl || !isCustomer ? (
           <Avatar url={avatarUrl} name={targetLabel} size={52} />
         ) : (
           <View style={styles.avatarLarge}>
             <Ionicons
-              name={isCustomer ? 'construct' : 'person'}
+              name="construct"
               size={26}
               color={theme.colors.primaryDark}
             />
@@ -234,8 +261,9 @@ export default function WhatsAppContactCard({
           </Text>
 
           {/* Phone Display */}
-          <Text style={[styles.phoneRowText, { color: isDark ? '#94A3B8' : '#334155' }]}>
-            📞 Contact: <Text style={[styles.phoneRowNumber, { color: appTheme.colors.text }]}>{displayPhone}</Text>
+          <Text selectable style={[styles.phoneRowText, { color: isDark ? '#94A3B8' : '#334155' }]}>
+            {isCustomer ? '📞 Contact: ' : 'WhatsApp: '}
+            <Text selectable style={[styles.phoneRowNumber, { color: appTheme.colors.text }]}>{displayPhone}</Text>
           </Text>
         </View>
       </View>
@@ -284,41 +312,54 @@ export default function WhatsAppContactCard({
         )}
 
         {/* Location / ETA Row for Both */}
-        {locationText && (
+        {(customerLat != null || customerAddress || locationText) && (
           <View style={styles.detailRow}>
             <Ionicons name="location-outline" size={15} color={theme.colors.primary} />
-            <Text style={styles.detailText}>{locationText}</Text>
+            {customerLat != null || customerAddress ? (
+              <CustomerLocationText
+                latitude={customerLat}
+                longitude={customerLng}
+                address={customerAddress}
+                style={[styles.detailText, { color: appTheme.colors.textSecondary }]}
+              />
+            ) : (
+              <Text style={styles.detailText}>{locationText}</Text>
+            )}
           </View>
         )}
       </View>
 
-      {/* Communication Buttons (WhatsApp Chat & Call Now) */}
+      {/* Communication Buttons */}
       {isAcceptedOrActive ? (
         <View style={styles.buttonsRow}>
           <Pressable
             onPress={handleWhatsApp}
             style={({ pressed }) => [styles.fullWhatsAppBtn, pressed && styles.btnPressed]}
             accessibilityRole="button"
-            accessibilityLabel={`Chat with ${targetLabel} on WhatsApp`}>
+            accessibilityLabel={`Coordinate with ${targetLabel} on WhatsApp`}>
             <FontAwesome name="whatsapp" size={18} color="#FFFFFF" />
-            <Text style={styles.fullWhatsAppBtnText}>Live WhatsApp Chat</Text>
+            <Text style={styles.fullWhatsAppBtnText}>
+              {isCustomer ? 'Live WhatsApp Chat' : 'Coordinate on WhatsApp'}
+            </Text>
           </Pressable>
 
-          <Pressable
-            onPress={handleCall}
-            style={({ pressed }) => [
-              styles.fullCallBtn,
-              {
-                backgroundColor: isDark ? appTheme.colors.surfaceSubtle : '#F1F5F9',
-                borderColor: isDark ? appTheme.colors.border : '#CBD5E1',
-              },
-              pressed && styles.btnPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={`Call ${targetLabel}`}>
-            <Ionicons name="call" size={17} color={appTheme.colors.text} />
-            <Text style={[styles.fullCallBtnText, { color: appTheme.colors.text }]}>Call Customer</Text>
-          </Pressable>
+          {isCustomer && (
+            <Pressable
+              onPress={handleCall}
+              style={({ pressed }) => [
+                styles.fullCallBtn,
+                {
+                  backgroundColor: isDark ? appTheme.colors.surfaceSubtle : '#F1F5F9',
+                  borderColor: isDark ? appTheme.colors.border : '#CBD5E1',
+                },
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Call ${targetLabel}`}>
+              <Ionicons name="call" size={17} color={appTheme.colors.text} />
+              <Text style={[styles.fullCallBtnText, { color: appTheme.colors.text }]}>Call Mechanic</Text>
+            </Pressable>
+          )}
         </View>
       ) : (
         <View style={styles.awaitingNoticeBox}>
@@ -333,7 +374,9 @@ export default function WhatsAppContactCard({
       <View style={styles.guidanceBox}>
         <Ionicons name="shield-checkmark-outline" size={13} color="#15803D" />
         <Text style={styles.guidanceText}>
-          Direct two-way live coordination enabled. All communication is private.
+          {isCustomer
+            ? 'Direct two-way live coordination enabled. All communication is private.'
+            : 'Customer phone number is shown above. Coordinate directly with the customer on WhatsApp.'}
         </Text>
       </View>
     </View>
@@ -610,6 +653,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
     flex: 1,
+  },
+  compactLocationRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 5,
+    marginBottom: 8,
+    paddingHorizontal: 2,
+  },
+  compactLocationText: {
+    flex: 1,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '500',
   },
   compactButtonsRow: {
     flexDirection: 'row',

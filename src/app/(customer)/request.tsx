@@ -19,14 +19,16 @@ import { theme } from '../../constants/autocares-theme';
 import { listServiceCategories } from '../../lib/admin';
 import { getCurrentCoords } from '../../lib/location';
 import { replace } from '../../lib/nav';
+import { updateProfile } from '../../lib/profiles';
 import { createServiceRequest } from '../../lib/requests';
 import type { ProblemType, ServiceCategory, Vehicle } from '../../lib/types';
 import { vehicleLabel } from '../../lib/types';
 import { listVehicles } from '../../lib/vehicles';
+import { normalizePhoneNumber } from '../../lib/whatsapp';
 import { useAuth } from '../../providers/auth-provider';
 
 export default function RequestScreen() {
-  const { user } = useAuth();
+  const { user, profile, refreshProfile } = useAuth();
   const params = useLocalSearchParams<{
     eta?: string;
     mechanicHint?: string;
@@ -38,6 +40,8 @@ export default function RequestScreen() {
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [problem, setProblem] = useState<ProblemType | null>(null);
   const [description, setDescription] = useState('');
+  const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
+  const contactPhone = phoneDraft ?? profile?.phone ?? '';
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -74,11 +78,24 @@ export default function RequestScreen() {
       setError('Please select a service problem category.');
       return;
     }
+    const trimmedPhone = contactPhone.trim();
+    const { isValid, error: phoneErr } = normalizePhoneNumber(trimmedPhone);
+    if (!isValid) {
+      setError(
+        phoneErr ?? 'Please enter a valid phone number so the mechanic can coordinate with you on WhatsApp.'
+      );
+      return;
+    }
     if (!coords) {
       setError('Live location is required to submit a roadside request.');
       return;
     }
+    setError(null);
     setSubmitting(true);
+    if (trimmedPhone !== (profile?.phone ?? '').trim()) {
+      await updateProfile(user.id, { phone: trimmedPhone });
+      refreshProfile().catch(() => {});
+    }
     const eta = params.eta ? Number(params.eta) : null;
     const { request, error: createError } = await createServiceRequest({
       customer_id: user.id,
@@ -86,6 +103,7 @@ export default function RequestScreen() {
       vehicle_id: vehicleId,
       problem_type: problem,
       description,
+      customer_phone: trimmedPhone,
       customer_lat: coords.latitude,
       customer_lng: coords.longitude,
       estimated_arrival_minutes: eta && !Number.isNaN(eta) ? eta : null,
@@ -165,6 +183,15 @@ export default function RequestScreen() {
             })}
           </View>
         )}
+
+        {/* Contact Phone Number (shared with assigned mechanic for WhatsApp coordination) */}
+        <Label>Contact Phone Number (WhatsApp)</Label>
+        <Field
+          value={contactPhone}
+          onChangeText={setPhoneDraft}
+          keyboardType="phone-pad"
+          placeholder="03001234567"
+        />
 
         {/* Details Note */}
         <Label>Describe the issue (optional)</Label>

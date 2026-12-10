@@ -10,6 +10,8 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
+const AUTOCARES_NOTIFICATION_CHANNEL_ID = 'autocares_alerts_v2';
+
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
@@ -18,8 +20,9 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 type PushPayload = {
-  requestId: string;
-  mechanicId: string;
+  requestId?: string;
+  recipientId?: string;
+  mechanicId?: string;
   customerId?: string;
   title?: string;
   body?: string;
@@ -28,6 +31,7 @@ type PushPayload = {
   distanceKm?: number | null;
   customerName?: string | null;
   isSos?: boolean;
+  data?: Record<string, unknown>;
 };
 
 runtime.serve(async (request: Request) => {
@@ -59,6 +63,7 @@ runtime.serve(async (request: Request) => {
 
   const {
     requestId,
+    recipientId,
     mechanicId,
     customerId,
     title,
@@ -68,16 +73,18 @@ runtime.serve(async (request: Request) => {
     distanceKm,
     customerName,
     isSos,
+    data: extraData,
   } = body;
 
-  if (!requestId || !mechanicId) {
-    return jsonResponse({ error: 'requestId and mechanicId are required.' }, 400);
+  const targetUserId = recipientId || mechanicId;
+  if (!targetUserId) {
+    return jsonResponse({ error: 'recipientId or mechanicId is required.' }, 400);
   }
 
   try {
-    // 1. Fetch mechanic push tokens using Supabase REST API
+    // 1. Fetch recipient push tokens using Supabase REST API
     const tokensRes = await fetch(
-      `${projectUrl}/rest/v1/user_push_tokens?user_id=eq.${encodeURIComponent(mechanicId)}&select=push_token,platform`,
+      `${projectUrl}/rest/v1/user_push_tokens?user_id=eq.${encodeURIComponent(targetUserId)}&select=push_token,platform`,
       {
         headers: {
           apikey: serviceKey,
@@ -89,7 +96,7 @@ runtime.serve(async (request: Request) => {
 
     if (!tokensRes.ok) {
       const errText = await tokensRes.text();
-      return jsonResponse({ error: `Failed to fetch mechanic push tokens: ${errText}` }, 500);
+      return jsonResponse({ error: `Failed to fetch recipient push tokens: ${errText}` }, 500);
     }
 
     const tokens: Array<{ push_token: string; platform: string }> = await tokensRes.json();
@@ -97,7 +104,7 @@ runtime.serve(async (request: Request) => {
     if (!tokens || tokens.length === 0) {
       return jsonResponse({
         success: true,
-        message: 'No push tokens registered for this mechanic.',
+        message: 'No push tokens registered for this user.',
         sentCount: 0,
       });
     }
@@ -105,7 +112,7 @@ runtime.serve(async (request: Request) => {
     // 2. Prepare notifications for Expo Push Service
     const defaultTitle = isSos
       ? '🚨 Emergency SOS Roadside Assistance!'
-      : '🚗 New Assistance Request!';
+      : '🚗 AutoCares Service Update';
 
     const distancePart =
       typeof distanceKm === 'number'
@@ -118,23 +125,24 @@ runtime.serve(async (request: Request) => {
       messageBody ||
       (customerName
         ? `${customerName} needs ${vehicleType || 'vehicle'} assistance${distancePart}`
-        : `A customer nearby needs your help${distancePart}. Tap to view.`);
+        : `You have a new AutoCares update${distancePart}. Tap to view.`);
 
     const messages = tokens.map((t) => ({
       to: t.push_token,
       sound: 'request_alert.wav',
       title: title || defaultTitle,
       body: defaultBody,
-      channelId: 'autocares_mechanic_requests',
+      channelId: AUTOCARES_NOTIFICATION_CHANNEL_ID,
       priority: 'high',
       _displayInForeground: true,
       data: {
+        ...(extraData ?? {}),
         requestId,
         customerId,
         vehicleType,
         problemType,
         isSos: !!isSos,
-        channelId: 'autocares_mechanic_requests',
+        channelId: AUTOCARES_NOTIFICATION_CHANNEL_ID,
       },
     }));
 

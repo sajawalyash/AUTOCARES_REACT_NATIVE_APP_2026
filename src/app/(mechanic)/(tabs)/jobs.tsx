@@ -86,12 +86,15 @@ export default function MyJobsScreen() {
                     compact
                     role="mechanic"
                     requestId={item.id}
-                    phone={item.profiles?.phone}
-                    participantName={item.profiles?.full_name}
+                    phone={item.customer_phone || item.profiles?.phone}
+                    participantName={item.customer_name || item.profiles?.full_name}
                     avatarUrl={item.profiles?.avatar_url}
                     vehicleType={item.vehicles?.vehicle_type}
                     vehicleDetails={item.vehicles ? vehicleLabel(item.vehicles) : null}
                     problemDescription={item.description || problemLabels[item.problem_type]}
+                    customerLat={item.customer_lat}
+                    customerLng={item.customer_lng}
+                    customerAddress={item.customer_address}
                     locationText={
                       item.customer_lat != null
                         ? `GPS: ${item.customer_lat.toFixed(4)}, ${item.customer_lng?.toFixed(4)}`

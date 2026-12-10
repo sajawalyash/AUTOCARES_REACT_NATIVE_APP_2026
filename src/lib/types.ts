@@ -94,6 +94,9 @@ export type ServiceRequest = {
   problem_type: ProblemType;
   description: string | null;
   status: RequestStatus;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  customer_address?: string | null;
   customer_lat: number | null;
   customer_lng: number | null;
   estimated_arrival_minutes: number | null;
@@ -108,6 +111,8 @@ export type ServiceRequest = {
   repair_paid_at?: string | null;
   dispute_flag: boolean;
   is_sos: boolean;
+  customer_hidden_from_active?: boolean;
+  customer_deleted_from_history?: boolean;
   created_at: string;
   updated_at: string;
   completed_at: string | null;

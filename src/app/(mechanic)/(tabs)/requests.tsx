@@ -1,10 +1,12 @@
-import { Ionicons } from '@expo/vector-icons';
+import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import AdminSupportCard from '../../../components/admin-support-card';
+import { Avatar } from '../../../components/avatar';
 import { customAlert } from '../../../components/custom-alert';
+import CustomerLocationText from '../../../components/customer-location-text';
 import {
   EmptyState,
   ErrorText,
@@ -23,7 +25,7 @@ import { acceptRequest, listPendingRequestsForMechanic, rejectRequest } from '..
 import { supabase } from '../../../lib/supabase';
 import type { ServiceRequest } from '../../../lib/types';
 import { vehicleLabel } from '../../../lib/types';
-import { normalizePhoneNumber } from '../../../lib/whatsapp';
+import { formatDisplayPhone, openWhatsAppChat } from '../../../lib/whatsapp';
 import { useAuth } from '../../../providers/auth-provider';
 
 export default function IncomingRequests() {
@@ -180,28 +182,12 @@ export default function IncomingRequests() {
           contentContainerStyle={{ paddingBottom: 36 }}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => {
-            const customerPhone = item.profiles?.phone ? normalizePhoneNumber(item.profiles.phone).formatted : null;
-            const displayPhone = customerPhone
-              ? customerPhone.startsWith('92')
-                ? `0${customerPhone.slice(2, 5)} ${customerPhone.slice(5)}`
-                : customerPhone
-              : 'Phone not provided';
+            const customerName = item.customer_name || item.profiles?.full_name || 'Customer';
+            const customerPhoneRaw = item.customer_phone || item.profiles?.phone;
+            const displayPhone = formatDisplayPhone(customerPhoneRaw);
 
             const vehicleStr = item.vehicles ? vehicleLabel(item.vehicles) : 'Vehicle not specified';
             const vehicleTypeStr = item.vehicles?.vehicle_type || 'Vehicle';
-
-            let distanceStr = 'Location shared';
-            if (mechanicCoords && item.customer_lat != null && item.customer_lng != null) {
-              const km = distanceKm(
-                mechanicCoords.latitude,
-                mechanicCoords.longitude,
-                item.customer_lat,
-                item.customer_lng
-              );
-              distanceStr = `${km.toFixed(1)} km away (~${etaMinutesFromDistance(km)} mins)`;
-            } else if (item.customer_lat != null) {
-              distanceStr = `GPS: ${item.customer_lat.toFixed(4)}, ${item.customer_lng?.toFixed(4)}`;
-            }
 
             const requestDate = new Date(item.created_at);
             const dateStr = requestDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -231,18 +217,45 @@ export default function IncomingRequests() {
 
                 {/* Details Section */}
                 <View style={styles.detailsBlock}>
-                  {/* Customer Name & Phone */}
-                  <View style={styles.infoRow}>
-                    <Ionicons name="person" size={15} color={theme.colors.primaryDark} />
-                    <Text style={styles.infoText}>
-                      Customer: <Text style={styles.bold}>{item.profiles?.full_name ?? 'Driver'}</Text>
-                    </Text>
+                  {/* Customer Profile Picture, Name & WhatsApp Number */}
+                  <View style={styles.customerProfileRow}>
+                    <Avatar url={item.profiles?.avatar_url} name={customerName} size={46} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.customerProfileName} numberOfLines={1}>
+                        {customerName}
+                      </Text>
+                      <Text selectable style={styles.customerWhatsappText}>
+                        WhatsApp: {displayPhone}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        openWhatsAppChat({
+                          phone: customerPhoneRaw,
+                          participantName: customerName,
+                          role: 'mechanic',
+                          requestId: item.id,
+                        })
+                      }
+                      style={({ pressed }) => [styles.whatsappChipBtn, pressed && styles.btnPressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Coordinate with ${customerName} on WhatsApp`}>
+                      <FontAwesome name="whatsapp" size={13} color="#FFFFFF" />
+                      <Text style={styles.whatsappChipText}>WhatsApp</Text>
+                    </Pressable>
                   </View>
+
+                  {/* Customer Current Location */}
                   <View style={styles.infoRow}>
-                    <Ionicons name="call" size={15} color="#15803D" />
-                    <Text style={styles.infoText}>
-                      Phone: <Text style={styles.bold}>{displayPhone}</Text>
-                    </Text>
+                    <Ionicons name="location" size={15} color={theme.colors.orange} />
+                    <CustomerLocationText
+                      latitude={item.customer_lat}
+                      longitude={item.customer_lng}
+                      address={item.customer_address}
+                      mechanicLat={mechanicCoords?.latitude}
+                      mechanicLng={mechanicCoords?.longitude}
+                      style={[styles.infoText, styles.bold]}
+                    />
                   </View>
 
                   {/* Vehicle Type & Details */}
@@ -250,14 +263,6 @@ export default function IncomingRequests() {
                     <Ionicons name="car-sport" size={15} color={theme.colors.primary} />
                     <Text style={styles.infoText}>
                       Vehicle: <Text style={styles.bold}>[{vehicleTypeStr}]</Text> {vehicleStr}
-                    </Text>
-                  </View>
-
-                  {/* Customer Location & Distance */}
-                  <View style={styles.infoRow}>
-                    <Ionicons name="location" size={15} color={theme.colors.orange} />
-                    <Text style={styles.infoText}>
-                      Distance: <Text style={styles.bold}>{distanceStr}</Text>
                     </Text>
                   </View>
 
@@ -370,6 +375,27 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 16,
   },
+  customerProfileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  customerProfileName: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  customerWhatsappText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#15803D',
+    marginTop: 2,
+  },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -379,6 +405,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#334155',
     flex: 1,
+  },
+  whatsappChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#25D366',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9999,
+  },
+  whatsappChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   bold: {
     fontWeight: '700',

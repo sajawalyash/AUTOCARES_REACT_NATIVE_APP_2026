@@ -198,6 +198,9 @@ create table if not exists public.service_requests (
   problem_type public.problem_type not null,
   description text,
   status public.request_status not null default 'pending',
+  customer_name text,
+  customer_phone text,
+  customer_address text,
   customer_lat double precision,
   customer_lng double precision,
   estimated_arrival_minutes int,
@@ -206,6 +209,8 @@ create table if not exists public.service_requests (
   final_cost numeric,
   dispute_flag boolean not null default false,
   is_sos boolean not null default false,
+  customer_hidden_from_active boolean not null default false,
+  customer_deleted_from_history boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   completed_at timestamptz
@@ -241,6 +246,9 @@ select public._autocares_add_column('service_requests', 'vehicle_id', 'vehicle_i
 select public._autocares_add_column('service_requests', 'problem_type', 'problem_type public.problem_type');
 select public._autocares_add_column('service_requests', 'description', 'description text');
 select public._autocares_add_column('service_requests', 'status', 'status public.request_status not null default ''pending''');
+select public._autocares_add_column('service_requests', 'customer_name', 'customer_name text');
+select public._autocares_add_column('service_requests', 'customer_phone', 'customer_phone text');
+select public._autocares_add_column('service_requests', 'customer_address', 'customer_address text');
 select public._autocares_add_column('service_requests', 'customer_lat', 'customer_lat double precision');
 select public._autocares_add_column('service_requests', 'customer_lng', 'customer_lng double precision');
 select public._autocares_add_column('service_requests', 'estimated_arrival_minutes', 'estimated_arrival_minutes int');
@@ -255,6 +263,8 @@ select public._autocares_add_column('service_requests', 'repair_payment_status',
 select public._autocares_add_column('service_requests', 'repair_paid_at', 'repair_paid_at timestamptz');
 select public._autocares_add_column('service_requests', 'dispute_flag', 'dispute_flag boolean not null default false');
 select public._autocares_add_column('service_requests', 'is_sos', 'is_sos boolean not null default false');
+select public._autocares_add_column('service_requests', 'customer_hidden_from_active', 'customer_hidden_from_active boolean not null default false');
+select public._autocares_add_column('service_requests', 'customer_deleted_from_history', 'customer_deleted_from_history boolean not null default false');
 select public._autocares_add_column('service_requests', 'created_at', 'created_at timestamptz not null default now()');
 select public._autocares_add_column('service_requests', 'updated_at', 'updated_at timestamptz not null default now()');
 select public._autocares_add_column('service_requests', 'completed_at', 'completed_at timestamptz');
@@ -526,6 +536,60 @@ as $$
   );
 $$;
 
+create or replace function public.can_mechanic_view_customer(p_customer_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.service_requests sr
+    where sr.customer_id = p_customer_id
+      and (
+        sr.mechanic_id = auth.uid()
+        or (
+          sr.status::text = 'pending'
+          and (sr.mechanic_id is null or sr.mechanic_id = auth.uid())
+          and exists (
+            select 1 from public.mechanic_profiles mp
+            where mp.user_id = auth.uid()
+              and mp.verification_status::text = 'approved'
+              and mp.is_available = true
+          )
+        )
+      )
+  );
+$$;
+
+create or replace function public.can_mechanic_view_vehicle(p_vehicle_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.service_requests sr
+    where sr.vehicle_id = p_vehicle_id
+      and (
+        sr.mechanic_id = auth.uid()
+        or (
+          sr.status::text = 'pending'
+          and (sr.mechanic_id is null or sr.mechanic_id = auth.uid())
+          and exists (
+            select 1 from public.mechanic_profiles mp
+            where mp.user_id = auth.uid()
+              and mp.verification_status::text = 'approved'
+              and mp.is_available = true
+          )
+        )
+      )
+  );
+$$;
+
 create or replace function public.protect_profile_privileges()
 returns trigger
 language plpgsql
@@ -598,7 +662,10 @@ alter table public.admin_activity_logs enable row level security;
 drop policy if exists "profiles_select" on public.profiles;
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_select" on public.profiles for select using (
-  auth.uid() = id or public.is_admin() or role::text = 'mechanic'
+  auth.uid() = id
+  or public.is_admin()
+  or role::text = 'mechanic'
+  or public.can_mechanic_view_customer(id)
 );
 create policy "profiles_update_own" on public.profiles for update using (
   auth.uid() = id or public.is_admin()
@@ -629,9 +696,13 @@ create policy "mechanic_private_details_update_own" on public.mechanic_private_d
 ) with check (auth.uid() = user_id or public.is_admin());
 
 drop policy if exists "vehicles_own" on public.vehicles;
+drop policy if exists "vehicles_mechanic_select" on public.vehicles;
 create policy "vehicles_own" on public.vehicles for all using (
   auth.uid() = customer_id or public.is_admin()
 ) with check (auth.uid() = customer_id or public.is_admin());
+create policy "vehicles_mechanic_select" on public.vehicles for select using (
+  public.can_mechanic_view_vehicle(id)
+);
 
 drop policy if exists "diagnostics_via_vehicle" on public.vehicle_diagnostics;
 create policy "diagnostics_via_vehicle" on public.vehicle_diagnostics for all using (
@@ -762,6 +833,37 @@ create trigger trg_enforce_service_request_diagnosis_fee
   before insert on public.service_requests
   for each row
   execute function public.enforce_new_service_request_diagnosis_fee();
+
+create or replace function public.sync_service_request_customer_phone()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_full_name text;
+  v_phone text;
+begin
+  select p.full_name, p.phone
+  into v_full_name, v_phone
+  from public.profiles p
+  where p.id = new.customer_id;
+
+  if new.customer_phone is null or btrim(new.customer_phone) = '' then
+    new.customer_phone := v_phone;
+  end if;
+  if new.customer_name is null or btrim(new.customer_name) = '' then
+    new.customer_name := v_full_name;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_service_request_customer_phone on public.service_requests;
+create trigger trg_sync_service_request_customer_phone
+  before insert on public.service_requests
+  for each row
+  execute function public.sync_service_request_customer_phone();
 
 create or replace function public.protect_service_request_charges()
 returns trigger

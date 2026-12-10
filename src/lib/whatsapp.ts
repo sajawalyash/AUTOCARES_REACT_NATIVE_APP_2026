@@ -54,6 +54,23 @@ export function normalizePhoneNumber(rawPhone: string | null | undefined): {
 }
 
 /**
+ * Formats a phone number for readable display across customer and provider UIs.
+ */
+export function formatDisplayPhone(
+  rawPhone: string | null | undefined,
+  fallback = 'Phone not provided'
+): string {
+  const { isValid, formatted } = normalizePhoneNumber(rawPhone);
+  if (isValid && formatted) {
+    return formatted.startsWith('92')
+      ? `0${formatted.slice(2, 5)} ${formatted.slice(5)}`
+      : `+${formatted}`;
+  }
+  const trimmed = typeof rawPhone === 'string' ? rawPhone.trim() : '';
+  return trimmed || fallback;
+}
+
+/**
  * Generates a clean human-readable assistance request reference.
  * Example: AC-9F2B
  */

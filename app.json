@@ -65,6 +65,7 @@
         {
           "icon": "./assets/images/icon.png",
           "color": "#38B8E8",
+          "defaultChannel": "autocares_alerts_v2",
           "sounds": [
             "./assets/sounds/request_alert.wav"
           ]

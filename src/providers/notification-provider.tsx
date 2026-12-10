@@ -13,24 +13,28 @@ import {
 } from 'react';
 import {
   Animated,
+  AppState,
   Platform,
   Pressable,
   StyleSheet,
   Text,
-  Vibration,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { theme } from '../constants/autocares-theme';
 import {
+  deleteAllNotifications,
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
 } from '../lib/notifications';
 import {
+  getNotificationPermissionStatus,
+  presentLocalAlertNotification,
   registerForPushNotificationsAsync,
-  setupMechanicNotificationChannel,
+  setupNotificationChannels,
+  type NotificationPermissionState,
 } from '../lib/push-notifications';
 import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
@@ -40,9 +44,12 @@ type NotificationContextValue = {
   notifications: AppNotification[];
   unreadCount: number;
   isLoading: boolean;
+  permissionStatus: NotificationPermissionState;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
+  clearAllNotifications: () => Promise<{ error: string | null }>;
   refresh: () => Promise<void>;
+  refreshPermissionStatus: () => Promise<NotificationPermissionState>;
 };
 
 const NotificationContext = createContext<NotificationContextValue | undefined>(undefined);
@@ -60,11 +67,37 @@ export function NotificationProvider({ children }: PropsWithChildren) {
   const insets = useSafeAreaInsets();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [permissionStatus, setPermissionStatus] =
+    useState<NotificationPermissionState>('undetermined');
   const [toastNotification, setToastNotification] = useState<AppNotification | null>(null);
 
-  // Deduplication sets to prevent double-alerting between push & realtime
+  // Deduplication tracking to prevent duplicate sounds/toasts between push & realtime
   const handledNotificationIds = useRef(new Set<string>());
-  const handledRequestIds = useRef(new Set<string>());
+  const recentAlertSignatures = useRef(new Map<string, number>());
+  const pendingLocalSoundTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const makeAlertSignature = useCallback((title?: string | null, body?: string | null) => {
+    const t = (title ?? '').trim().toLowerCase();
+    const b = (body ?? '').trim().toLowerCase();
+    return `${t}|${b}`;
+  }, []);
+
+  const recordAlertSignature = useCallback((signature: string) => {
+    if (!signature || signature === '|') return;
+    const now = Date.now();
+    for (const [key, ts] of recentAlertSignatures.current.entries()) {
+      if (now - ts > 60_000) {
+        recentAlertSignatures.current.delete(key);
+      }
+    }
+    recentAlertSignatures.current.set(signature, now);
+  }, []);
+
+  const hasRecentAlertSignature = useCallback((signature: string, windowMs = 15_000) => {
+    if (!signature || signature === '|') return false;
+    const prev = recentAlertSignatures.current.get(signature);
+    return prev != null && Date.now() - prev < windowMs;
+  }, []);
 
   // Animated toast values
   const [translateY] = useState(() => new Animated.Value(-120));
@@ -142,14 +175,45 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     }
   }, [user]);
 
+  const refreshPermissionStatus = useCallback(async () => {
+    const status = await getNotificationPermissionStatus();
+    setPermissionStatus(status);
+    return status;
+  }, []);
+
+  // Configure Android channels immediately on mount and keep permission status fresh
+  useEffect(() => {
+    let mounted = true;
+    setupNotificationChannels();
+    getNotificationPermissionStatus().then((status) => {
+      if (mounted) setPermissionStatus(status);
+    });
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshPermissionStatus();
+      }
+    });
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, [refreshPermissionStatus]);
+
   // Register push token for authenticated user and configure Android channels
   const registeredUserRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!user || registeredUserRef.current === user.id) return;
+    if (!user) {
+      registeredUserRef.current = null;
+      return;
+    }
+    if (registeredUserRef.current === user.id) return;
     registeredUserRef.current = user.id;
-    setupMechanicNotificationChannel();
-    registerForPushNotificationsAsync(user.id);
-  }, [user]);
+    setupNotificationChannels();
+    registerForPushNotificationsAsync(user.id).finally(() => {
+      refreshPermissionStatus();
+    });
+  }, [refreshPermissionStatus, user]);
 
   // Handle incoming push notification taps (background / lockscreen / heads-up tap)
   useEffect(() => {
@@ -173,18 +237,28 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     });
 
     const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
-      const data = notification.request.content.data as Record<string, any> | undefined;
+      const content = notification.request.content;
+      const data = content.data as Record<string, any> | undefined;
       const notifId = notification.request.identifier;
-      const requestId = data?.requestId;
 
-      if (requestId && handledRequestIds.current.has(requestId)) {
+      // Ignore local notifications we scheduled ourselves in response to Realtime INSERT
+      if (data?.isLocalRealtimeEcho) {
         return;
       }
+
       if (notifId && handledNotificationIds.current.has(notifId)) {
         return;
       }
-      if (requestId) handledRequestIds.current.add(requestId);
       if (notifId) handledNotificationIds.current.add(notifId);
+
+      // Mark content signature as alerted by OS push so Realtime won't play a duplicate sound
+      const sig = makeAlertSignature(content.title, content.body);
+      recordAlertSignature(sig);
+      const pendingTimer = pendingLocalSoundTimers.current.get(sig);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingLocalSoundTimers.current.delete(sig);
+      }
 
       loadNotifications();
     });
@@ -193,11 +267,12 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       responseSub.remove();
       receivedSub.remove();
     };
-  }, [loadNotifications, role]);
+  }, [loadNotifications, makeAlertSignature, recordAlertSignature, role]);
 
   // Initial fetch and Realtime Subscription
   useEffect(() => {
     let isMounted = true;
+    const timersMap = pendingLocalSoundTimers.current;
     if (!user) {
       return;
     }
@@ -228,30 +303,41 @@ export function NotificationProvider({ children }: PropsWithChildren) {
           },
           (payload) => {
             const newNotif = payload.new as AppNotification;
-            const reqId = newNotif.data?.requestId;
 
             if (newNotif.id && handledNotificationIds.current.has(newNotif.id)) {
               return;
             }
-            if (reqId && handledRequestIds.current.has(reqId)) {
-              return;
-            }
             if (newNotif.id) handledNotificationIds.current.add(newNotif.id);
-            if (reqId) handledRequestIds.current.add(reqId);
 
             setNotifications((prev) => [newNotif, ...prev.filter((n) => n.id !== newNotif.id)]);
 
-            // Trigger vibration feedback
+            // Show floating in-app banner immediately
+            showToast(newNotif);
+
+            // Play notification sound through Android notification channel if not already
+            // played by an incoming remote push notification for the same event.
             if (Platform.OS !== 'web') {
-              try {
-                Vibration.vibrate([0, 250, 250, 250]);
-              } catch {
-                // Ignore if unsupported on current environment
+              const sig = makeAlertSignature(newNotif.title, newNotif.body);
+              if (!hasRecentAlertSignature(sig) && !timersMap.has(sig)) {
+                const timer = setTimeout(() => {
+                  timersMap.delete(sig);
+                  if (hasRecentAlertSignature(sig)) {
+                    return;
+                  }
+                  recordAlertSignature(sig);
+                  presentLocalAlertNotification({
+                    title: newNotif.title,
+                    body: newNotif.body,
+                    data: {
+                      ...(newNotif.data ?? {}),
+                      isLocalRealtimeEcho: true,
+                    },
+                    notificationId: newNotif.id,
+                  });
+                }, 500);
+                timersMap.set(sig, timer);
               }
             }
-
-            // Show floating in-app banner
-            showToast(newNotif);
           }
         )
         .on(
@@ -289,6 +375,10 @@ export function NotificationProvider({ children }: PropsWithChildren) {
 
     return () => {
       isMounted = false;
+      for (const timer of timersMap.values()) {
+        clearTimeout(timer);
+      }
+      timersMap.clear();
       if (channel) {
         try {
           supabase.removeChannel(channel);
@@ -297,7 +387,7 @@ export function NotificationProvider({ children }: PropsWithChildren) {
         }
       }
     };
-  }, [showToast, user]);
+  }, [hasRecentAlertSignature, makeAlertSignature, recordAlertSignature, showToast, user]);
 
   const markAsRead = useCallback(async (id: string) => {
     // Optimistic update
@@ -318,6 +408,23 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       await markAllNotificationsRead(user.id);
     } catch (err) {
       console.warn('Failed to mark all notifications read:', err);
+    }
+  }, [user]);
+
+  const clearAllNotifications = useCallback(async (): Promise<{ error: string | null }> => {
+    if (!user) return { error: 'Not authenticated.' };
+    try {
+      const { error } = await deleteAllNotifications(user.id);
+      if (error) {
+        console.warn('Failed to clear all notifications:', error);
+        return { error };
+      }
+      setNotifications([]);
+      return { error: null };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not clear notifications.';
+      console.warn('Failed to clear all notifications:', err);
+      return { error: message };
     }
   }, [user]);
 
@@ -346,11 +453,24 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       notifications,
       unreadCount,
       isLoading,
+      permissionStatus,
       markAsRead,
       markAllAsRead,
+      clearAllNotifications,
       refresh: loadNotifications,
+      refreshPermissionStatus,
     }),
-    [isLoading, loadNotifications, markAllAsRead, markAsRead, notifications, unreadCount]
+    [
+      clearAllNotifications,
+      isLoading,
+      loadNotifications,
+      markAllAsRead,
+      markAsRead,
+      notifications,
+      permissionStatus,
+      refreshPermissionStatus,
+      unreadCount,
+    ]
   );
 
   return (

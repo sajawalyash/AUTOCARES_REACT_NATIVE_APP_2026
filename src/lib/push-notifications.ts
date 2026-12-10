@@ -1,24 +1,44 @@
-import Constants from 'expo-constants';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
 import {
+  AndroidAudioContentType,
+  AndroidAudioUsage,
   AndroidImportance,
   AndroidNotificationPriority,
   AndroidNotificationVisibility,
+  deleteNotificationChannelAsync,
   getExpoPushTokenAsync,
   getPermissionsAsync,
   requestPermissionsAsync,
+  scheduleNotificationAsync,
   setNotificationChannelAsync,
   setNotificationHandler,
 } from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import { supabase } from './supabase';
 
-export const MECHANIC_REQUESTS_CHANNEL_ID = 'autocares_mechanic_requests';
+/**
+ * Versioned Android notification channel ID.
+ * Migrated from 'autocares_mechanic_requests' so Android OS applies updated
+ * HIGH/MAX importance, vibration, AudioAttributes, and custom WAV sound cleanly.
+ */
+export const AUTOCARES_NOTIFICATION_CHANNEL_ID = 'autocares_alerts_v2';
+export const MECHANIC_REQUESTS_CHANNEL_ID = AUTOCARES_NOTIFICATION_CHANNEL_ID;
+const LEGACY_CHANNEL_IDS = ['autocares_mechanic_requests'];
+
+export type NotificationPermissionState = 'granted' | 'denied' | 'undetermined';
+
+function isExpoGoRuntime(): boolean {
+  return (
+    Constants.appOwnership === 'expo' ||
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient
+  );
+}
 
 /**
- * Configure default notification behavior when app is in foreground.
- * We want heads-up banner alert, sound, and badge.
+ * Configure notification behavior when the app is in the foreground.
+ * Ensures heads-up banner alert, notification sound, and badge are enabled.
  */
 setNotificationHandler({
   handleNotification: async () => ({
@@ -31,46 +51,140 @@ setNotificationHandler({
   }),
 });
 
+let channelSetupPromise: Promise<void> | null = null;
+
 /**
- * Configures the dedicated Android Notification Channel for Mechanic Requests.
- * High importance ensures heads-up banner, vibration, and dedicated sound.
+ * Configures the dedicated Android Notification Channel for AutoCares alerts.
+ * Deletes any stale legacy channel and creates the versioned HIGH/MAX importance
+ * channel with custom WAV sound, vibration, and proper Notification AudioAttributes.
  */
-export async function setupMechanicNotificationChannel(): Promise<void> {
+export async function setupNotificationChannels(): Promise<void> {
   if (Platform.OS !== 'android') return;
+  if (channelSetupPromise) return channelSetupPromise;
 
-  const isExpoGo = Constants.appOwnership === 'expo';
+  channelSetupPromise = (async () => {
+    const isExpoGo = isExpoGoRuntime();
 
-  const baseConfig = {
-    name: 'Mechanic Assistance Requests',
-    description: 'Notifications for incoming roadside assistance requests.',
-    importance: AndroidImportance.MAX,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: '#38B8E8',
-    enableLights: true,
-    enableVibrate: true,
-    showBadge: true,
-    lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
-    bypassDnd: false,
-  };
-
-  // In standalone / prebuild / dev-client APKs, request_alert.wav exists in android/app/src/main/res/raw.
-  // In Expo Go, custom raw audio assets do not exist and the native Android module throws a NullPointerException.
-  if (!isExpoGo) {
-    try {
-      await setNotificationChannelAsync(MECHANIC_REQUESTS_CHANNEL_ID, {
-        ...baseConfig,
-        sound: 'request_alert.wav',
-      });
-      return;
-    } catch {
-      // Fall through to standard configuration if native raw resource lookup fails
+    // Remove legacy channel so Android does not retain an older silent channel
+    for (const legacyId of LEGACY_CHANNEL_IDS) {
+      try {
+        await deleteNotificationChannelAsync(legacyId);
+      } catch {
+        // Ignore if legacy channel does not exist
+      }
     }
-  }
+
+    const baseConfig = {
+      name: 'AutoCares Service Alerts',
+      description: 'Urgent alerts and sound notifications for roadside requests, acceptance, and status updates.',
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#38B8E8',
+      enableLights: true,
+      enableVibrate: true,
+      showBadge: true,
+      lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+      bypassDnd: false,
+      audioAttributes: {
+        usage: AndroidAudioUsage.NOTIFICATION,
+        contentType: AndroidAudioContentType.SONIFICATION,
+      },
+    };
+
+    // In standalone / prebuild / dev-client APKs, request_alert.wav exists in android/app/src/main/res/raw.
+    // In Expo Go, custom raw audio assets do not exist, so fall back to the device default notification sound.
+    if (!isExpoGo) {
+      try {
+        await setNotificationChannelAsync(AUTOCARES_NOTIFICATION_CHANNEL_ID, {
+          ...baseConfig,
+          sound: 'request_alert.wav',
+        });
+        return;
+      } catch {
+        // Fall through to system default notification sound if raw resource lookup fails
+      }
+    }
+
+    try {
+      await setNotificationChannelAsync(AUTOCARES_NOTIFICATION_CHANNEL_ID, {
+        ...baseConfig,
+        sound: 'default',
+      });
+    } catch (error) {
+      console.warn('[PushNotifications] Failed to setup notification channel:', error);
+    }
+  })();
 
   try {
-    await setNotificationChannelAsync(MECHANIC_REQUESTS_CHANNEL_ID, baseConfig);
-  } catch (error) {
-    console.warn('[PushNotifications] Failed to setup notification channel:', error);
+    await channelSetupPromise;
+  } finally {
+    channelSetupPromise = null;
+  }
+}
+
+export const setupMechanicNotificationChannel = setupNotificationChannels;
+
+export async function getNotificationPermissionStatus(): Promise<NotificationPermissionState> {
+  if (Platform.OS === 'web') return 'granted';
+  try {
+    const { status } = await getPermissionsAsync();
+    if (status === 'granted') return 'granted';
+    if (status === 'denied') return 'denied';
+    return 'undetermined';
+  } catch {
+    return 'undetermined';
+  }
+}
+
+export async function openAppNotificationSettings(): Promise<void> {
+  try {
+    await Linking.openSettings();
+  } catch (err) {
+    console.warn('[PushNotifications] Could not open app settings:', err);
+  }
+}
+
+/**
+ * Triggers an immediate OS notification on the configured AutoCares channel so
+ * foreground Supabase Realtime alerts play the proper notification sound while
+ * respecting device Silent mode, Do Not Disturb, and volume controls.
+ */
+export async function presentLocalAlertNotification(input: {
+  title: string;
+  body: string;
+  data?: Record<string, unknown> | null;
+  notificationId?: string;
+}): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  try {
+    const { status } = await getPermissionsAsync();
+    if (status !== 'granted') return;
+
+    await setupNotificationChannels();
+    const isExpoGo = isExpoGoRuntime();
+
+    await scheduleNotificationAsync({
+      content: {
+        title: input.title,
+        body: input.body,
+        data: {
+          ...(input.data ?? {}),
+          ...(input.notificationId ? { notificationId: input.notificationId } : {}),
+          channelId: AUTOCARES_NOTIFICATION_CHANNEL_ID,
+        },
+        sound: isExpoGo ? 'default' : 'request_alert.wav',
+        priority: AndroidNotificationPriority.MAX,
+        vibrate: [0, 250, 250, 250],
+        color: '#38B8E8',
+      },
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId: AUTOCARES_NOTIFICATION_CHANNEL_ID }
+          : null,
+    });
+  } catch (err) {
+    console.warn('[PushNotifications] Failed to present local notification sound:', err);
   }
 }
 
@@ -85,9 +199,9 @@ export async function registerForPushNotificationsAsync(userId: string): Promise
 
   try {
     // 1. Ensure notification channel exists on Android
-    await setupMechanicNotificationChannel();
+    await setupNotificationChannels();
 
-    // 2. Check and request OS notification permissions
+    // 2. Check and request OS notification permissions (including Android 13+ POST_NOTIFICATIONS)
     const { status: existingStatus } = await getPermissionsAsync();
     let finalStatus = existingStatus;
 
@@ -107,10 +221,9 @@ export async function registerForPushNotificationsAsync(userId: string): Promise
       return null;
     }
 
-    // 3. In Expo Go on Android (SDK 53+), remote push notifications were removed by Expo.
-    // They work in development builds (npx expo run:android) and standalone APKs.
-    if (Constants.appOwnership === 'expo') {
-      // Supabase Realtime handles all in-app notifications in Expo Go.
+    // 3. In Expo Go on Android (SDK 53+), remote push tokens are unavailable.
+    // Development builds and standalone APKs receive remote push tokens normally.
+    if (isExpoGoRuntime()) {
       return null;
     }
 
@@ -179,6 +292,126 @@ export async function unregisterPushToken(userId: string): Promise<void> {
   }
 }
 
+export type DispatchUserPushParams = {
+  recipientId: string;
+  title: string;
+  body: string;
+  requestId?: string;
+  customerId?: string;
+  mechanicId?: string;
+  vehicleType?: string | null;
+  problemType?: string | null;
+  distanceKm?: number | null;
+  customerName?: string | null;
+  isSos?: boolean;
+  data?: Record<string, unknown>;
+};
+
+/**
+ * Dispatches a high-priority remote push notification with channel and custom sound
+ * configuration to any recipient (mechanic or customer) so alerts ring in background
+ * and closed-app states.
+ */
+export async function dispatchUserPushNotification(
+  params: DispatchUserPushParams
+): Promise<{ success: boolean; error?: string }> {
+  const {
+    recipientId,
+    title,
+    body,
+    requestId,
+    customerId,
+    mechanicId,
+    vehicleType,
+    problemType,
+    distanceKm,
+    customerName,
+    isSos,
+    data: extraData,
+  } = params;
+
+  if (!recipientId) {
+    return { success: false, error: 'Missing recipientId.' };
+  }
+
+  // 1. Attempt secure dispatch via Supabase Edge Function
+  try {
+    const { data, error } = await supabase.functions.invoke('notify-request', {
+      body: {
+        recipientId,
+        mechanicId: mechanicId ?? recipientId,
+        requestId,
+        customerId,
+        customerName,
+        vehicleType,
+        problemType,
+        distanceKm,
+        title,
+        body,
+        isSos,
+        data: extraData,
+      },
+    });
+
+    if (!error && data?.success) {
+      return { success: true };
+    }
+  } catch {
+    // Edge function invocation failed or unhosted; fallback to direct Expo Push API
+  }
+
+  // 2. Fallback: Query recipient push tokens and post directly to Expo Push API
+  try {
+    const { data: tokens, error: tokensError } = await supabase
+      .from('user_push_tokens')
+      .select('push_token')
+      .eq('user_id', recipientId);
+
+    if (tokensError || !tokens || tokens.length === 0) {
+      return { success: false, error: 'No push tokens registered for recipient.' };
+    }
+
+    const messages = tokens.map((t) => ({
+      to: t.push_token,
+      sound: 'request_alert.wav',
+      title,
+      body,
+      channelId: AUTOCARES_NOTIFICATION_CHANNEL_ID,
+      priority: 'high',
+      _displayInForeground: true,
+      data: {
+        ...(extraData ?? {}),
+        requestId,
+        customerId,
+        vehicleType,
+        problemType,
+        isSos: !!isSos,
+        channelId: AUTOCARES_NOTIFICATION_CHANNEL_ID,
+      },
+    }));
+
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Accept-Encoding': 'gzip, deflate',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(messages),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      return { success: false, error: errText };
+    }
+
+    return { success: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { success: false, error: message };
+  }
+}
+
 export type DispatchNotificationParams = {
   requestId: string;
   mechanicId: string;
@@ -193,8 +426,6 @@ export type DispatchNotificationParams = {
 
 /**
  * Dispatches a push notification to the assigned mechanic.
- * Priority 1: Supabase Edge Function 'notify-request' (secure backend dispatch).
- * Priority 2: Direct Expo Push API fallback if edge function is unhosted/offline.
  */
 export async function dispatchMechanicNotification(
   params: DispatchNotificationParams
@@ -228,77 +459,17 @@ export async function dispatchMechanicNotification(
       }`
     : `A customer nearby needs your help${distancePart}. Tap to view request.`;
 
-  // 1. Attempt secure dispatch via Supabase Edge Function
-  try {
-    const { data, error } = await supabase.functions.invoke('notify-request', {
-      body: {
-        requestId,
-        mechanicId,
-        customerId,
-        customerName,
-        vehicleType,
-        problemType,
-        distanceKm,
-        title: defaultTitle,
-        body: defaultBody,
-        isSos,
-      },
-    });
-
-    if (!error && data?.success) {
-      return { success: true };
-    }
-  } catch {
-    // Edge function invocation failed or unhosted; fallback to client push dispatch
-  }
-
-  // 2. Fallback: Query mechanic push tokens and post to Expo Push API
-  try {
-    const { data: tokens, error: tokensError } = await supabase
-      .from('user_push_tokens')
-      .select('push_token')
-      .eq('user_id', mechanicId);
-
-    if (tokensError || !tokens || tokens.length === 0) {
-      return { success: false, error: 'No push tokens registered for mechanic.' };
-    }
-
-    const messages = tokens.map((t) => ({
-      to: t.push_token,
-      sound: 'request_alert.wav',
-      title: defaultTitle,
-      body: defaultBody,
-      channelId: MECHANIC_REQUESTS_CHANNEL_ID,
-      priority: 'high',
-      _displayInForeground: true,
-      data: {
-        requestId,
-        customerId,
-        vehicleType,
-        problemType,
-        isSos: !!isSos,
-        channelId: MECHANIC_REQUESTS_CHANNEL_ID,
-      },
-    }));
-
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-Encoding': 'gzip, deflate',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(messages),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      return { success: false, error: errText };
-    }
-
-    return { success: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { success: false, error: message };
-  }
+  return dispatchUserPushNotification({
+    recipientId: mechanicId,
+    mechanicId,
+    requestId,
+    customerId,
+    customerName,
+    vehicleType,
+    problemType,
+    distanceKm,
+    title: defaultTitle,
+    body: defaultBody,
+    isSos,
+  });
 }

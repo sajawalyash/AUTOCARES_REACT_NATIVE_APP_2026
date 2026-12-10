@@ -1,11 +1,22 @@
 import { Avatar } from '../../../components/avatar';
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
-import { Link, router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ImageBackground, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  ImageBackground,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AutoCaresLogo from '../../../components/autocares-logo';
+import { customAlert } from '../../../components/custom-alert';
+import QuickServicesSection from '../../../components/quick-services-section';
 import { StatusBadge } from '../../../components/ui';
 import WhatsAppContactCard from '../../../components/whatsapp-contact-card';
 import AdminSupportCard from '../../../components/admin-support-card';
@@ -13,107 +24,17 @@ import { supabase } from '../../../lib/supabase';
 import { theme } from '../../../constants/autocares-theme';
 import { go } from '../../../lib/nav';
 import { formatPKR } from '../../../lib/payments';
-import { listCustomerRequests } from '../../../lib/requests';
+import {
+  ACTIVE_REQUEST_STATUSES,
+  hideAllCustomerActiveRequests,
+  hideCustomerActiveRequest,
+  listCustomerRequests,
+} from '../../../lib/requests';
 import type { ServiceRequest } from '../../../lib/types';
 import { FIXED_DIAGNOSIS_FEE } from '../../../lib/types';
 import { getShortRequestRef, openWhatsAppSupport } from '../../../lib/whatsapp';
 import { useAuth } from '../../../providers/auth-provider';
 import { useNotifications } from '../../../providers/notification-provider';
-
-type ShortcutItem = {
-  href: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  title: string;
-  desc: string;
-  badge?: string;
-  color: string;
-  bgColor: string;
-  borderColor: string;
-  badgeBg?: string;
-  badgeText?: string;
-  badgeBorder?: string;
-  isSos?: boolean;
-};
-
-const shortcuts: ShortcutItem[] = [
-  {
-    href: '/(customer)/request',
-    icon: 'construct',
-    title: 'Request Help',
-    desc: 'Instant roadside repair',
-    badge: 'POPULAR',
-    color: '#0284C7',
-    bgColor: '#E0F2FE',
-    borderColor: '#BAE6FD',
-    badgeBg: '#E0F2FE',
-    badgeText: '#0284C7',
-    badgeBorder: '#BAE6FD',
-  },
-  {
-    href: '/(customer)/(tabs)/mechanics',
-    icon: 'navigate',
-    title: 'Find Mechanics',
-    desc: 'Live GPS & nearby shops',
-    color: '#0D9488',
-    bgColor: '#CCFBF1',
-    borderColor: '#99F6E4',
-    badgeBg: '#CCFBF1',
-    badgeText: '#0F766E',
-    badgeBorder: '#99F6E4',
-  },
-  {
-    href: '/(customer)/(tabs)/ai-help',
-    icon: 'sparkles',
-    title: 'AI Assistant',
-    desc: 'Symptom & engine triage',
-    badge: 'SMART',
-    color: '#D97706',
-    bgColor: '#FEF3C7',
-    borderColor: '#FDE68A',
-    badgeBg: '#FEF3C7',
-    badgeText: '#D97706',
-    badgeBorder: '#FDE68A',
-  },
-  {
-    href: '/(customer)/obd-ii',
-    icon: 'bluetooth',
-    title: 'OBD-II Diagnostics',
-    desc: 'Monitor your vehicle health and engine data',
-    badge: 'LIVE',
-    color: '#0284C7',
-    bgColor: '#E0F2FE',
-    borderColor: '#BAE6FD',
-    badgeBg: '#E0F2FE',
-    badgeText: '#0284C7',
-    badgeBorder: '#BAE6FD',
-  },
-  {
-    href: '/(customer)/vehicles',
-    icon: 'car-sport',
-    title: 'My Vehicles',
-    desc: 'Garage & maintenance',
-    color: '#2563EB',
-    bgColor: '#EFF6FF',
-    borderColor: '#BFDBFE',
-    badgeBg: '#EFF6FF',
-    badgeText: '#2563EB',
-    badgeBorder: '#BFDBFE',
-  },
-  {
-    href: '/(customer)/sos',
-    icon: 'shield-checkmark',
-    title: 'Emergency SOS',
-    desc: 'Urgent priority dispatch',
-    badge: '24/7 SOS',
-    color: '#DC2626',
-    bgColor: '#FEE2E2',
-    borderColor: '#FECACA',
-    badgeBg: '#FEE2E2',
-    badgeText: '#DC2626',
-    badgeBorder: '#FECACA',
-    isSos: true,
-  },
-];
 
 export default function CustomerHome() {
   const insets = useSafeAreaInsets();
@@ -121,13 +42,15 @@ export default function CustomerHome() {
   const { unreadCount } = useNotifications();
   const [active, setActive] = useState<ServiceRequest[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [clearingAllActive, setClearingAllActive] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
     const { requests } = await listCustomerRequests(user.id);
     setActive(
-      requests.filter((r) =>
-        ['pending', 'accepted', 'rejected', 'on_the_way', 'en_route', 'arrived', 'in_progress'].includes(r.status)
+      requests.filter(
+        (r) => !r.customer_hidden_from_active && ACTIVE_REQUEST_STATUSES.includes(r.status)
       )
     );
   }, [user]);
@@ -171,6 +94,61 @@ export default function CustomerHome() {
     setRefreshing(true);
     await load();
     setRefreshing(false);
+  }
+
+  function handleRemoveActiveRequest(req: ServiceRequest) {
+    if (!user || removingId || clearingAllActive) return;
+    customAlert.confirm(
+      'Remove Request?',
+      'Are you sure you want to remove this request from your list?',
+      async () => {
+        if (!user || removingId || clearingAllActive) return;
+        setRemovingId(req.id);
+        const { error } = await hideCustomerActiveRequest(req.id, user.id);
+        setRemovingId(null);
+        if (error) {
+          customAlert.error('Remove Failed', error);
+          return;
+        }
+        setActive((prev) => prev.filter((item) => item.id !== req.id));
+        customAlert.success(
+          'Request Removed',
+          'This request has been removed from your active list. Ongoing mechanic services remain intact.'
+        );
+      },
+      undefined,
+      'Remove',
+      'Cancel',
+      true
+    );
+  }
+
+  function handleClearAllActive() {
+    if (!user || clearingAllActive || removingId || active.length === 0) return;
+    customAlert.confirm(
+      'Clear All Active Requests?',
+      'Are you sure you want to remove all active requests from your list? Ongoing mechanic services will not be cancelled.',
+      async () => {
+        if (!user || clearingAllActive || removingId) return;
+        setClearingAllActive(true);
+        const ids = active.map((item) => item.id);
+        const { error } = await hideAllCustomerActiveRequests(user.id, ids);
+        setClearingAllActive(false);
+        if (error) {
+          customAlert.error('Clear Failed', error);
+          return;
+        }
+        setActive([]);
+        customAlert.success(
+          'Active Requests Cleared',
+          'All active requests were removed from your list without cancelling ongoing services.'
+        );
+      },
+      undefined,
+      'Clear All',
+      'Cancel',
+      true
+    );
   }
 
   return (
@@ -298,10 +276,31 @@ export default function CustomerHome() {
         {active.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Active Requests</Text>
-              <View style={styles.activeCountBadge}>
-                <Text style={styles.activeCountText}>{active.length} active</Text>
+              <View style={styles.sectionTitleGroup}>
+                <Text style={styles.sectionTitle}>Active Requests</Text>
+                <View style={styles.activeCountBadge}>
+                  <Text style={styles.activeCountText}>{active.length} active</Text>
+                </View>
               </View>
+              <Pressable
+                onPress={handleClearAllActive}
+                disabled={clearingAllActive || Boolean(removingId)}
+                accessibilityRole="button"
+                accessibilityLabel="Clear All Active Requests"
+                style={({ pressed }) => [
+                  styles.clearActiveAllBtn,
+                  (clearingAllActive || Boolean(removingId)) && styles.btnDisabled,
+                  pressed && styles.btnPressed,
+                ]}>
+                {clearingAllActive ? (
+                  <ActivityIndicator size="small" color={theme.colors.danger} />
+                ) : (
+                  <Ionicons name="trash-outline" size={14} color={theme.colors.danger} />
+                )}
+                <Text style={styles.clearActiveAllText}>
+                  {clearingAllActive ? 'Clearing…' : 'Clear All'}
+                </Text>
+              </Pressable>
             </View>
             {active.map((req) => {
               const diag = req.diagnosis_fee ?? FIXED_DIAGNOSIS_FEE;
@@ -316,14 +315,37 @@ export default function CustomerHome() {
                 ['accepted', 'on_the_way', 'en_route', 'arrived', 'in_progress'].includes(req.status) &&
                 Boolean(req.mechanic_id);
               const isRejected = req.status === 'rejected';
+              const isCardBusy = clearingAllActive || removingId === req.id;
 
               return (
                 <View key={req.id} style={styles.activeCard}>
-                  <Pressable onPress={() => go(`/(customer)/tracking/${req.id}`)}>
-                    <View style={styles.activeTopRow}>
+                  <View style={styles.activeTopRow}>
+                    <Pressable
+                      onPress={() => go(`/(customer)/tracking/${req.id}`)}
+                      style={styles.activeTopInfo}>
                       <StatusBadge status={req.status} />
                       <Text style={styles.activeTotal}>{formatPKR(total)}</Text>
-                    </View>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleRemoveActiveRequest(req)}
+                      disabled={isCardBusy}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove active request"
+                      style={({ pressed }) => [
+                        styles.activeDeleteBtn,
+                        isCardBusy && styles.btnDisabled,
+                        pressed && styles.btnPressed,
+                      ]}>
+                      {removingId === req.id ? (
+                        <ActivityIndicator size="small" color={theme.colors.danger} />
+                      ) : (
+                        <Ionicons name="trash-outline" size={16} color={theme.colors.danger} />
+                      )}
+                    </Pressable>
+                  </View>
+
+                  <Pressable onPress={() => go(`/(customer)/tracking/${req.id}`)}>
                     <Text style={styles.activeProblem}>
                       {req.problem_type.replace('_', ' ').toUpperCase()}
                     </Text>
@@ -398,72 +420,7 @@ export default function CustomerHome() {
         )}
 
         {/* Quick Services Section */}
-        <View style={styles.servicesHeader}>
-          <Text style={styles.sectionTitle}>Quick Services</Text>
-          <Text style={styles.sectionSubtitle}>Roadside repair, live diagnostics & garage</Text>
-        </View>
-
-        <View style={styles.grid}>
-          {shortcuts.map((item) => (
-            <Link key={item.title} href={item.href as any} asChild>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.card,
-                  item.isSos && styles.sosCard,
-                  pressed && styles.cardPressed,
-                ]}>
-                <View style={styles.cardHeaderRow}>
-                  <View
-                    style={[
-                      styles.iconCircle,
-                      {
-                        backgroundColor: item.bgColor,
-                        borderColor: item.borderColor,
-                      },
-                    ]}>
-                    <Ionicons name={item.icon} size={22} color={item.color} />
-                  </View>
-                  {item.badge ? (
-                    <View
-                      style={[
-                        styles.miniBadge,
-                        {
-                          backgroundColor: item.badgeBg,
-                          borderColor: item.badgeBorder,
-                        },
-                      ]}>
-                      <Text style={[styles.miniBadgeText, { color: item.badgeText }]}>
-                        {item.badge}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.badgeSpacer} />
-                  )}
-                </View>
-
-                <View style={styles.cardBody}>
-                  <View style={styles.cardTitleRow}>
-                    <Text
-                      style={[styles.cardTitle, item.isSos && styles.sosTitle]}
-                      numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <View style={[styles.cardActionCircle, item.isSos && styles.sosActionCircle]}>
-                      <Ionicons
-                        name="arrow-forward"
-                        size={11}
-                        color={item.isSos ? '#DC2626' : theme.colors.muted}
-                      />
-                    </View>
-                  </View>
-                  <Text style={styles.cardDesc} numberOfLines={2}>
-                    {item.desc}
-                  </Text>
-                </View>
-              </Pressable>
-            </Link>
-          ))}
-        </View>
+        <QuickServicesSection />
 
         {/* Quick Helper Access Chips */}
         <View style={styles.quickFooterRow}>
@@ -695,6 +652,34 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 10,
+    gap: 8,
+  },
+  sectionTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    flexWrap: 'wrap',
+  },
+  clearActiveAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: theme.colors.dangerLight,
+    borderColor: '#FECACA',
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 34,
+    borderRadius: theme.radius.pill,
+  },
+  clearActiveAllText: {
+    color: theme.colors.danger,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  btnDisabled: {
+    opacity: 0.6,
   },
   sectionTitle: {
     color: theme.colors.text,
@@ -729,6 +714,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 8,
+    gap: 8,
+  },
+  activeTopInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  activeDeleteBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: theme.colors.dangerLight,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   activeProblem: {
     color: theme.colors.text,
@@ -756,17 +758,6 @@ const styles = StyleSheet.create({
     color: theme.colors.primaryDark,
     fontWeight: '800',
     fontSize: 13,
-  },
-  servicesHeader: {
-    marginTop: 10,
-    marginBottom: 4,
-  },
-  sectionSubtitle: {
-    color: theme.colors.muted,
-    fontSize: 13,
-    marginTop: 3,
-    fontWeight: '500',
-    lineHeight: 18,
   },
   obdEntryCard: {
     flexDirection: 'row',
@@ -845,105 +836,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 12,
-    marginTop: 12,
-  },
-  card: {
-    width: '48.2%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    padding: 14,
-    minHeight: 148,
-    justifyContent: 'space-between',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2.5,
-  },
   cardPressed: {
     opacity: 0.92,
     transform: [{ scale: 0.985 }],
-  },
-  sosCard: {
-    backgroundColor: '#FFFBFB',
-    borderColor: '#FECACA',
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-    minHeight: 46,
-  },
-  iconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniBadge: {
-    borderWidth: 1,
-    borderRadius: theme.radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    alignSelf: 'flex-start',
-    marginTop: 2,
-  },
-  miniBadgeText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  badgeSpacer: {
-    width: 20,
-    height: 20,
-  },
-  cardBody: {
-    justifyContent: 'flex-end',
-  },
-  cardTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  cardTitle: {
-    flex: 1,
-    color: theme.colors.text,
-    fontWeight: '800',
-    fontSize: 14.5,
-    letterSpacing: -0.2,
-  },
-  sosTitle: {
-    color: '#DC2626',
-  },
-  cardActionCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sosActionCircle: {
-    backgroundColor: '#FEE2E2',
-  },
-  cardDesc: {
-    color: theme.colors.muted,
-    marginTop: 4,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '400',
   },
   quickFooterRow: {
     flexDirection: 'row',
