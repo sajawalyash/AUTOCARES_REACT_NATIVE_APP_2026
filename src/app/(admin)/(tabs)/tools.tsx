@@ -3,83 +3,105 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import AutoCaresLogo from '../../../components/autocares-logo';
-import { Badge, Screen, Subtitle, Title } from '../../../components/ui';
-import { theme } from '../../../constants/autocares-theme';
+import {
+  AdminHeader,
+  KpiCard,
+  SectionTitle,
+  StatusPill,
+  type PillTone,
+} from '../../../components/admin-ui';
+import { Avatar } from '../../../components/avatar';
+import { ThemeSelector } from '../../../components/theme-selector';
+import { Screen } from '../../../components/ui';
 import { getAdminToolsSummary } from '../../../lib/admin';
+import { useAuth } from '../../../providers/auth-provider';
+import { useAppTheme } from '../../../providers/theme-provider';
+
+type Summary = Awaited<ReturnType<typeof getAdminToolsSummary>>;
 
 type ToolItem = {
   route: 'categories' | 'support' | 'reviews' | 'announcements' | 'activity' | 'profile';
   title: string;
   description: string;
   icon: keyof typeof Ionicons.glyphMap;
-  getBadge?: (summary: {
-    activeCategoriesCount: number;
-    openTicketsCount: number;
-    totalRatingsCount: number;
-  }) => { label: string; variant: 'blue' | 'yellow' | 'orange' | 'green' | 'muted' } | null;
+  tint: string;
+  tintBgLight: string;
+  tintBgDark: string;
+  getBadge?: (s: Summary) => { label: string; tone: PillTone } | null;
 };
 
-const toolsList: ToolItem[] = [
+const TOOLS: ToolItem[] = [
   {
     route: 'categories',
-    title: 'Service categories',
-    description: 'Edit service types, active availability, and descriptions',
+    title: 'Service Categories',
+    description: 'Configure roadside problem types, labels, and availability',
     icon: 'grid-outline',
-    getBadge: (s) => ({
-      label: `${s.activeCategoriesCount} Active`,
-      variant: 'green',
-    }),
+    tint: '#38B8E8',
+    tintBgLight: '#EBF8FD',
+    tintBgDark: '#0B293A',
+    getBadge: (s) => ({ label: `${s.activeCategoriesCount} Active`, tone: 'success' }),
   },
   {
     route: 'support',
-    title: 'Complaints & support',
-    description: 'Review and resolve customer support tickets',
-    icon: 'chatbubble-ellipses-outline',
+    title: 'Complaints & Support',
+    description: 'Triage and resolve customer & mechanic tickets',
+    icon: 'chatbubbles-outline',
+    tint: '#FF9800',
+    tintBgLight: '#FFF5E6',
+    tintBgDark: '#331B00',
     getBadge: (s) =>
       s.openTicketsCount > 0
-        ? { label: `${s.openTicketsCount} Pending`, variant: 'yellow' }
-        : { label: 'All resolved', variant: 'green' },
+        ? { label: `${s.openTicketsCount} Open`, tone: 'warning' }
+        : { label: 'All clear', tone: 'success' },
   },
   {
     route: 'reviews',
-    title: 'Review moderation',
-    description: 'Inspect user ratings and moderate inappropriate reviews',
+    title: 'Review Moderation',
+    description: 'Audit star ratings and remove abusive feedback',
     icon: 'star-half-outline',
+    tint: '#EAB308',
+    tintBgLight: '#FEFCE8',
+    tintBgDark: '#2A2402',
     getBadge: (s) => ({
-      label: `${s.totalRatingsCount} Reviews`,
-      variant: 'blue',
+      label: s.avgRating > 0 ? `${s.avgRating}★ (${s.totalRatingsCount})` : `${s.totalRatingsCount} Reviews`,
+      tone: 'yellow',
     }),
   },
   {
     route: 'announcements',
-    title: 'Broadcast announcements',
-    description: 'Send broadcast push/in-app notifications to users or mechanics',
+    title: 'Broadcast Center',
+    description: 'Push system alerts and announcements by audience',
     icon: 'megaphone-outline',
+    tint: '#9333EA',
+    tintBgLight: '#F3E8FF',
+    tintBgDark: '#2E1065',
   },
   {
     route: 'activity',
-    title: 'Activity audit logs',
-    description: 'Audit history of administrator actions and modifications',
-    icon: 'time-outline',
+    title: 'Activity Audit Logs',
+    description: 'Immutable timeline of all administrator actions',
+    icon: 'shield-outline',
+    tint: '#16A34A',
+    tintBgLight: '#DCFCE7',
+    tintBgDark: '#052E16',
+    getBadge: (s) => ({ label: `${s.activityCount} Logs`, tone: 'muted' }),
   },
   {
     route: 'profile',
-    title: 'Admin profile',
-    description: 'Account settings, permissions overview, and sign out',
+    title: 'Admin Profile',
+    description: 'Security, password, appearance, and sign out',
     icon: 'person-circle-outline',
+    tint: '#0284C7',
+    tintBgLight: '#E0F2FE',
+    tintBgDark: '#0C2D48',
   },
 ];
 
 export default function AdminTools() {
-  const [summary, setSummary] = useState<{
-    activeCategoriesCount: number;
-    totalCategoriesCount: number;
-    openTicketsCount: number;
-    totalTicketsCount: number;
-    totalRatingsCount: number;
-  } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { profile, user } = useAuth();
+  const { theme, isDark } = useAppTheme();
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const loadSummary = useCallback(async () => {
     try {
@@ -88,7 +110,7 @@ export default function AdminTools() {
     } catch {
       // Non-blocking fallback
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -99,149 +121,218 @@ export default function AdminTools() {
   );
 
   return (
-    <Screen>
+    <Screen safeBottom={false}>
       <ScrollView
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 28 }}
         refreshControl={
           <RefreshControl
-            refreshing={loading}
+            refreshing={refreshing}
             onRefresh={() => {
-              setLoading(true);
+              setRefreshing(true);
               loadSummary();
             }}
             tintColor={theme.colors.primary}
           />
         }>
-        <AutoCaresLogo size="header" style={{ marginBottom: 12, alignSelf: 'flex-start' }} />
-        <Title>Administrator tools</Title>
-        <Subtitle>Manage platform operations, user support, and platform policies.</Subtitle>
+        <AdminHeader
+          title="Command Hub"
+          subtitle="Platform operations, moderation, broadcasts, and settings."
+          showAvatar={false}
+        />
 
-        {summary ? (
-          <View style={styles.metricsContainer}>
-            <View style={styles.metricCard}>
-              <Text style={styles.metricValue}>{summary.activeCategoriesCount}</Text>
-              <Text style={styles.metricLabel}>Active Services</Text>
-            </View>
-            <View style={styles.metricCard}>
-              <Text style={[styles.metricValue, summary.openTicketsCount > 0 && { color: theme.colors.orangeText }]}>
-                {summary.openTicketsCount}
+        {/* Admin Identity Banner */}
+        <Pressable
+          onPress={() => router.push('/(admin)/profile')}
+          style={({ pressed }) => [
+            styles.profileBanner,
+            {
+              backgroundColor: isDark ? '#151D2C' : '#0F172A',
+              borderColor: isDark ? '#243044' : '#1E293B',
+            },
+            pressed && { opacity: 0.92 },
+          ]}>
+          <Avatar url={profile?.avatar_url} name={profile?.full_name || 'Admin'} size={48} />
+          <View style={{ flex: 1 }}>
+            <View style={styles.bannerNameRow}>
+              <Text style={styles.bannerName} numberOfLines={1}>
+                {profile?.full_name || 'System Administrator'}
               </Text>
-              <Text style={styles.metricLabel}>Open Tickets</Text>
+              <View style={styles.adminChip}>
+                <Ionicons name="shield-checkmark" size={11} color="#4ADE80" />
+                <Text style={styles.adminChipText}>ADMIN</Text>
+              </View>
             </View>
-            <View style={styles.metricCard}>
-              <Text style={styles.metricValue}>{summary.totalRatingsCount}</Text>
-              <Text style={styles.metricLabel}>Total Reviews</Text>
-            </View>
+            <Text style={styles.bannerEmail} numberOfLines={1}>
+              {user?.email || 'admin@autocares.com'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+        </Pressable>
+
+        {/* System Health Metrics */}
+        {summary ? (
+          <View style={styles.metricsRow}>
+            <KpiCard
+              label="Services"
+              value={summary.activeCategoriesCount}
+              icon="layers"
+              tone="success"
+              onPress={() => router.push('/(admin)/categories')}
+            />
+            <KpiCard
+              label="Open Tickets"
+              value={summary.openTicketsCount}
+              icon="ticket"
+              tone={summary.openTicketsCount > 0 ? 'warning' : 'success'}
+              onPress={() => router.push('/(admin)/support')}
+            />
+            <KpiCard
+              label="Pending Mech"
+              value={summary.pendingMechanicsCount}
+              icon="time"
+              tone={summary.pendingMechanicsCount > 0 ? 'yellow' : 'muted'}
+              onPress={() => router.push('/(admin)/(tabs)/verify')}
+            />
           </View>
         ) : null}
 
-        <View style={styles.toolsList}>
-          {toolsList.map((tool) => {
+        <SectionTitle title="Management Modules" rightText={`${TOOLS.length} tools`} />
+
+        <View style={styles.grid}>
+          {TOOLS.map((tool) => {
             const badge = summary && tool.getBadge ? tool.getBadge(summary) : null;
             return (
               <Pressable
                 key={tool.route}
                 onPress={() => router.push(`/(admin)/${tool.route}`)}
-                style={({ pressed }) => [styles.toolCard, pressed && styles.cardPressed]}
+                style={({ pressed }) => [
+                  styles.tile,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    ...theme.shadows.card,
+                  },
+                  pressed && { backgroundColor: theme.colors.surfaceSubtle, transform: [{ scale: 0.985 }] },
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={tool.title}>
-                <View style={styles.iconCircle}>
-                  <Ionicons name={tool.icon} size={22} color={theme.colors.primary} />
-                </View>
-
-                <View style={styles.toolContent}>
-                  <View style={styles.toolTitleRow}>
-                    <Text style={styles.toolTitle}>{tool.title}</Text>
-                    {badge ? <Badge label={badge.label} variant={badge.variant} /> : null}
+                <View style={styles.tileTop}>
+                  <View
+                    style={[
+                      styles.tileIconBox,
+                      { backgroundColor: isDark ? tool.tintBgDark : tool.tintBgLight },
+                    ]}>
+                    <Ionicons name={tool.icon} size={22} color={tool.tint} />
                   </View>
-                  <Text style={styles.toolDescription}>{tool.description}</Text>
+                  <Ionicons name="arrow-up-outline" size={16} color={theme.colors.muted} style={{ transform: [{ rotate: '45deg' }] }} />
                 </View>
 
-                <Ionicons name="chevron-forward" size={18} color={theme.colors.muted} />
+                <Text style={[styles.tileTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                  {tool.title}
+                </Text>
+                <Text style={[styles.tileDesc, { color: theme.colors.muted }]} numberOfLines={2}>
+                  {tool.description}
+                </Text>
+
+                {badge ? (
+                  <View style={{ marginTop: 'auto', paddingTop: 10 }}>
+                    <StatusPill label={badge.label} tone={badge.tone} />
+                  </View>
+                ) : null}
               </Pressable>
             );
           })}
         </View>
+
+        <SectionTitle title="Quick Appearance" />
+        <ThemeSelector />
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  metricsContainer: {
+  profileBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 14,
+  },
+  bannerNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 2,
+  },
+  bannerName: {
+    color: '#FFFFFF',
+    fontSize: 15.5,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  adminChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(74, 222, 128, 0.14)',
+    borderColor: 'rgba(74, 222, 128, 0.35)',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  adminChipText: {
+    color: '#4ADE80',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  bannerEmail: {
+    color: '#94A3B8',
+    fontSize: 12.5,
+  },
+  metricsRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  metricCard: {
-    flex: 1,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    ...theme.shadows.card,
-  },
-  metricValue: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: theme.colors.text,
-  },
-  metricLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: theme.colors.muted,
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  toolsList: {
-    gap: 10,
-    marginBottom: 24,
-  },
-  toolCard: {
+  grid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.lg,
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 18,
+  },
+  tile: {
+    width: '48.3%',
+    minHeight: 154,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: theme.colors.border,
     padding: 14,
-    gap: 12,
-    ...theme.shadows.card,
   },
-  cardPressed: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    transform: [{ scale: 0.995 }],
+  tileTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
   },
-  iconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: theme.colors.primaryLight,
+  tileIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  toolContent: {
-    flex: 1,
-  },
-  toolTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    marginBottom: 3,
-  },
-  toolTitle: {
-    fontSize: 15,
+  tileTitle: {
+    fontSize: 14.5,
     fontWeight: '800',
-    color: theme.colors.text,
-    letterSpacing: 0.1,
+    marginBottom: 4,
   },
-  toolDescription: {
+  tileDesc: {
     fontSize: 12,
-    color: theme.colors.muted,
     lineHeight: 16,
   },
 });

@@ -1,9 +1,11 @@
 import { Stack } from 'expo-router';
 
 import { RoleGate } from '@/components/role-gate';
-import { theme } from '@/constants/autocares-theme';
+import { useAppTheme } from '@/providers/theme-provider';
 
 export default function AdminLayout() {
+  const { theme } = useAppTheme();
+
   return (
     <RoleGate allow={['admin']}>
       <Stack

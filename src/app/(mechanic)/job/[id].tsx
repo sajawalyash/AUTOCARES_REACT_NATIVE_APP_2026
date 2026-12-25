@@ -90,15 +90,25 @@ export default function JobDetailScreen() {
   }
 
   function startSharing() {
+    if (timer.current) {
+      clearInterval(timer.current);
+      timer.current = null;
+    }
+    const alreadySharing = sharing;
     setSharing(true);
     shareLocationOnce();
     timer.current = setInterval(shareLocationOnce, 15000);
-    customAlert.info('Location Sharing Active', 'Your live GPS coordinates are being shared with the customer while this job is active.');
+    if (!alreadySharing) {
+      customAlert.info('Location Sharing Active', 'Your live GPS coordinates are being shared with the customer while this job is active.');
+    }
   }
 
   function stopSharing() {
     setSharing(false);
-    if (timer.current) clearInterval(timer.current);
+    if (timer.current) {
+      clearInterval(timer.current);
+      timer.current = null;
+    }
   }
 
   async function handleSubmitCharges() {

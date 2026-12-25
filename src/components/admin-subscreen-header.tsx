@@ -3,7 +3,6 @@ import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { theme } from '../constants/autocares-theme';
 import { useAppTheme } from '../providers/theme-provider';
 
 interface AdminSubscreenHeaderProps {
@@ -45,13 +44,14 @@ export default function AdminSubscreenHeader({
             {
               backgroundColor: appTheme.colors.surface,
               borderColor: appTheme.colors.border,
+              ...appTheme.shadows.card,
             },
             pressed && styles.pressed,
           ]}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={`Back to ${backLabel}`}>
-          <Ionicons name="arrow-back" size={20} color={appTheme.colors.primary} />
+          <Ionicons name="arrow-back" size={18} color={appTheme.colors.primary} />
           <Text style={[styles.backText, { color: appTheme.colors.text }]}>{backLabel}</Text>
         </Pressable>
 
@@ -59,57 +59,55 @@ export default function AdminSubscreenHeader({
       </View>
 
       <Text style={[styles.title, { color: appTheme.colors.text }]}>{title}</Text>
-      {subtitle ? <Text style={[styles.subtitle, { color: appTheme.colors.muted }]}>{subtitle}</Text> : null}
+      {subtitle ? (
+        <Text style={[styles.subtitle, { color: appTheme.colors.muted }]}>{subtitle}</Text>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: 16,
+    marginBottom: 14,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 12,
+    gap: 8,
   },
   backButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.pill,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: theme.colors.border,
     alignSelf: 'flex-start',
-    gap: 4,
-    ...theme.shadows.card,
+    gap: 5,
   },
   pressed: {
-    opacity: 0.7,
+    opacity: 0.75,
   },
   backText: {
     fontSize: 13,
     fontWeight: '700',
-    color: theme.colors.text,
   },
   rightAction: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
   title: {
-    color: theme.colors.text,
-    fontSize: theme.typography.title.fontSize,
-    fontWeight: theme.typography.title.fontWeight,
-    letterSpacing: theme.typography.title.letterSpacing,
-    lineHeight: theme.typography.title.lineHeight,
-    marginBottom: 4,
+    fontSize: 23,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    lineHeight: 28,
+    marginBottom: 3,
   },
   subtitle: {
-    color: theme.colors.muted,
-    fontSize: theme.typography.subtitle.fontSize,
-    lineHeight: theme.typography.subtitle.lineHeight,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
 });

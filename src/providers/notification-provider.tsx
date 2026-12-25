@@ -39,6 +39,7 @@ import {
 import { supabase } from '../lib/supabase';
 import type { AppNotification } from '../lib/types';
 import { useAuth } from './auth-provider';
+import { useAppTheme } from './theme-provider';
 
 type NotificationContextValue = {
   notifications: AppNotification[];
@@ -64,6 +65,7 @@ export function useNotifications() {
 
 export function NotificationProvider({ children }: PropsWithChildren) {
   const { user, role } = useAuth();
+  const { theme: appTheme, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -221,7 +223,9 @@ export function NotificationProvider({ children }: PropsWithChildren) {
       const data = response.notification.request.content.data as Record<string, any> | undefined;
       const requestId = data?.requestId;
 
-      if (requestId) {
+      if (role === 'admin') {
+        router.push(requestId ? '/(admin)/(tabs)/oversight' : '/(admin)/(tabs)/tools');
+      } else if (requestId) {
         if (role === 'mechanic') {
           router.push('/(mechanic)/(tabs)/requests');
         } else {
@@ -433,7 +437,9 @@ export function NotificationProvider({ children }: PropsWithChildren) {
     dismissToast();
     const requestId = currentToast?.data?.requestId;
 
-    if (role === 'mechanic') {
+    if (role === 'admin') {
+      router.push(requestId ? '/(admin)/(tabs)/oversight' : '/(admin)/(tabs)/tools');
+    } else if (role === 'mechanic') {
       if (requestId) {
         router.push('/(mechanic)/(tabs)/requests');
       } else {
@@ -489,44 +495,62 @@ export function NotificationProvider({ children }: PropsWithChildren) {
             },
           ]}>
           <Pressable
-            style={({ pressed }) => [styles.toastCard, pressed && styles.toastPressed]}
+            style={({ pressed }) => [
+              styles.toastCard,
+              {
+                backgroundColor: appTheme.colors.surface,
+                borderColor: isDark ? appTheme.colors.border : '#D6F1FA',
+              },
+              pressed && styles.toastPressed,
+            ]}
             onPress={handleToastPress}
             accessibilityRole="alert"
             accessibilityLabel={`Notification: ${toastNotification.title}`}>
             
             <View style={styles.toastAccentGlow} />
 
-            <View style={styles.toastIconBox}>
-              <Ionicons name="notifications" size={19} color={theme.colors.primaryDark} />
-              <View style={styles.toastActivePulse} />
+            <View
+              style={[
+                styles.toastIconBox,
+                {
+                  backgroundColor: appTheme.colors.primaryLight,
+                  borderColor: appTheme.colors.primarySubtle,
+                },
+              ]}>
+              <Ionicons name="notifications" size={19} color={appTheme.colors.primaryDark} />
+              <View style={[styles.toastActivePulse, { borderColor: appTheme.colors.surface }]} />
             </View>
 
             <View style={styles.toastTextBox}>
               <View style={styles.toastHeaderRow}>
                 <View style={styles.brandTag}>
-                  <Text style={styles.brandTagText}>AutoCares</Text>
+                  <Text style={[styles.brandTagText, { color: appTheme.colors.primaryDark }]}>
+                    AutoCares
+                  </Text>
                   <Text style={styles.brandDot}>•</Text>
                   <Text style={styles.toastTime}>Just now</Text>
                 </View>
                 <Pressable
                   onPress={dismissToast}
                   hitSlop={10}
-                  style={styles.toastCloseBtn}
+                  style={[styles.toastCloseBtn, { backgroundColor: appTheme.colors.surfaceSubtle }]}
                   accessibilityLabel="Dismiss">
-                  <Ionicons name="close" size={15} color={theme.colors.muted} />
+                  <Ionicons name="close" size={15} color={appTheme.colors.muted} />
                 </Pressable>
               </View>
 
-              <Text style={styles.toastTitle} numberOfLines={1}>
+              <Text style={[styles.toastTitle, { color: appTheme.colors.text }]} numberOfLines={1}>
                 {toastNotification.title}
               </Text>
-              <Text style={styles.toastBody} numberOfLines={2}>
+              <Text
+                style={[styles.toastBody, { color: appTheme.colors.textSecondary }]}
+                numberOfLines={2}>
                 {toastNotification.body}
               </Text>
             </View>
 
-            <View style={styles.toastActionChip}>
-              <Ionicons name="chevron-forward" size={14} color={theme.colors.primaryDark} />
+            <View style={[styles.toastActionChip, { backgroundColor: appTheme.colors.surfaceSubtle }]}>
+              <Ionicons name="chevron-forward" size={14} color={appTheme.colors.primaryDark} />
             </View>
           </Pressable>
         </Animated.View>

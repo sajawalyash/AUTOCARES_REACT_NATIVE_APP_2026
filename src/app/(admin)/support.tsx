@@ -1,10 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Pressable,
+  Linking,
   RefreshControl,
   StyleSheet,
   Text,
@@ -12,30 +11,46 @@ import {
 } from 'react-native';
 
 import AdminSubscreenHeader from '@/components/admin-subscreen-header';
-import { Card, EmptyState, ErrorText, LoadingState, Screen, StatusBadge } from '@/components/ui';
-import { customAlert } from '../../components/custom-alert';
-import { theme } from '@/constants/autocares-theme';
-import { listAdminSupportTickets, recordAdminActivity, updateSupportTicketStatus } from '@/lib/admin';
+import {
+  AdminIconButton,
+  AdminSearchBar,
+  FilterChipRow,
+  KpiCard,
+  StatusPill,
+  type PillTone,
+} from '@/components/admin-ui';
+import { Avatar } from '@/components/avatar';
+import { customAlert } from '@/components/custom-alert';
+import { Card, EmptyState, ErrorText, LoadingState, Screen } from '@/components/ui';
+import {
+  formatRelativeTime,
+  listAdminSupportTickets,
+  recordAdminActivity,
+  updateSupportTicketStatus,
+} from '@/lib/admin';
 import type { SupportTicket } from '@/lib/types';
 import { useAuth } from '@/providers/auth-provider';
+import { useAppTheme } from '@/providers/theme-provider';
 
 type TicketStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
+type FilterId = 'all' | TicketStatus;
 
-const STATUS_FILTERS: { id: 'all' | TicketStatus; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'open', label: 'Open' },
-  { id: 'in_progress', label: 'In Progress' },
-  { id: 'resolved', label: 'Resolved' },
-  { id: 'closed', label: 'Closed' },
-];
+function ticketTone(status: string): PillTone {
+  if (status === 'open') return 'yellow';
+  if (status === 'in_progress') return 'warning';
+  if (status === 'resolved') return 'success';
+  return 'muted';
+}
 
 export default function AdminSupport() {
   const { user } = useAuth();
+  const { theme } = useAppTheme();
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedFilter, setSelectedFilter] = useState<'all' | TicketStatus>('all');
+  const [selectedFilter, setSelectedFilter] = useState<FilterId>('all');
+  const [query, setQuery] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -77,6 +92,15 @@ export default function AdminSupport() {
     }
   }
 
+  function contactPhone(phone?: string | null, whatsapp = false) {
+    if (!phone) return;
+    const digits = phone.replace(/\D/g, '');
+    const url = whatsapp ? `https://wa.me/${digits}` : `tel:${phone.replace(/[^\d+]/g, '')}`;
+    Linking.openURL(url).catch(() => {
+      customAlert.error('Action Failed', `Could not open ${whatsapp ? 'WhatsApp' : 'dialer'}.`);
+    });
+  }
+
   const counts = useMemo(() => {
     const res = { all: tickets.length, open: 0, in_progress: 0, resolved: 0, closed: 0 };
     for (const t of tickets) {
@@ -89,9 +113,18 @@ export default function AdminSupport() {
   }, [tickets]);
 
   const filteredTickets = useMemo(() => {
-    if (selectedFilter === 'all') return tickets;
-    return tickets.filter((t) => t.status === selectedFilter);
-  }, [tickets, selectedFilter]);
+    const q = query.trim().toLowerCase();
+    return tickets.filter((t) => {
+      if (selectedFilter !== 'all' && t.status !== selectedFilter) return false;
+      if (!q) return true;
+      return (
+        t.subject.toLowerCase().includes(q) ||
+        t.message.toLowerCase().includes(q) ||
+        (t.profiles?.full_name ?? '').toLowerCase().includes(q) ||
+        (t.profiles?.phone ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [tickets, selectedFilter, query]);
 
   if (loading) {
     return (
@@ -103,40 +136,11 @@ export default function AdminSupport() {
 
   return (
     <Screen>
-      <AdminSubscreenHeader
-        title="Complaints & support"
-        subtitle="Manage user support requests and track each issue to resolution."
-      />
-
-      <View style={styles.filterBar}>
-        {STATUS_FILTERS.map((f) => {
-          const isSelected = selectedFilter === f.id;
-          const count = counts[f.id];
-          return (
-            <Pressable
-              key={f.id}
-              onPress={() => setSelectedFilter(f.id)}
-              style={[styles.filterChip, isSelected && styles.filterChipActive]}>
-              <Text style={[styles.filterLabel, isSelected && styles.filterLabelActive]}>
-                {f.label}
-              </Text>
-              {count > 0 ? (
-                <View style={[styles.filterBadge, isSelected && styles.filterBadgeActive]}>
-                  <Text style={[styles.filterBadgeText, isSelected && styles.filterBadgeTextActive]}>
-                    {count}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <ErrorText message={error} />
-
       <FlatList
         data={filteredTickets}
         keyExtractor={(item) => item.id}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 24 }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -147,83 +151,161 @@ export default function AdminSupport() {
             tintColor={theme.colors.primary}
           />
         }
-        contentContainerStyle={{ paddingBottom: 24 }}
+        ListHeaderComponent={
+          <View>
+            <AdminSubscreenHeader
+              title="Complaints & Support"
+              subtitle="Triage user issues, reach out directly, and track resolutions."
+            />
+
+            <View style={styles.kpiRow}>
+              <KpiCard
+                label="Open"
+                value={counts.open}
+                icon="alert-circle"
+                tone="yellow"
+                active={selectedFilter === 'open'}
+                onPress={() => setSelectedFilter('open')}
+              />
+              <KpiCard
+                label="In Progress"
+                value={counts.in_progress}
+                icon="hourglass"
+                tone="warning"
+                active={selectedFilter === 'in_progress'}
+                onPress={() => setSelectedFilter('in_progress')}
+              />
+              <KpiCard
+                label="Resolved"
+                value={counts.resolved}
+                icon="checkmark-done"
+                tone="success"
+                active={selectedFilter === 'resolved'}
+                onPress={() => setSelectedFilter('resolved')}
+              />
+            </View>
+
+            <AdminSearchBar
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search subject, message, or sender…"
+            />
+
+            <FilterChipRow<FilterId>
+              selected={selectedFilter}
+              onSelect={setSelectedFilter}
+              items={[
+                { id: 'all', label: 'All', count: counts.all },
+                { id: 'open', label: 'Open', count: counts.open },
+                { id: 'in_progress', label: 'In Progress', count: counts.in_progress },
+                { id: 'resolved', label: 'Resolved', count: counts.resolved },
+                { id: 'closed', label: 'Closed', count: counts.closed },
+              ]}
+            />
+
+            <ErrorText message={error} />
+          </View>
+        }
         ListEmptyComponent={
-          <EmptyState
-            message={
-              selectedFilter === 'all'
-                ? 'No support tickets found.'
-                : `No tickets with status "${selectedFilter.replace('_', ' ')}".`
-            }
-          />
+          <Card>
+            <EmptyState
+              message={
+                selectedFilter === 'all' && !query.trim()
+                  ? 'No support tickets found.'
+                  : 'No tickets match your current filter.'
+              }
+            />
+          </Card>
         }
         renderItem={({ item }) => {
           const isBusy = updatingId === item.id;
           return (
             <Card style={styles.card}>
               <View style={styles.cardHeader}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.subjectText}>{item.subject}</Text>
-                  <Text style={styles.authorText}>
-                    {item.profiles?.full_name || 'Customer'}
-                    {item.profiles?.phone ? ` · ${item.profiles.phone}` : ''}
-                    {' · '}
-                    {new Date(item.created_at).toLocaleDateString([], {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                <Avatar
+                  url={item.profiles?.avatar_url}
+                  name={item.profiles?.full_name || 'User'}
+                  size={38}
+                />
+                <View style={{ flex: 1, marginRight: 6 }}>
+                  <Text style={[styles.subjectText, { color: theme.colors.text }]} numberOfLines={2}>
+                    {item.subject}
+                  </Text>
+                  <Text style={[styles.authorText, { color: theme.colors.muted }]}>
+                    {item.profiles?.full_name || 'Customer'} · {formatRelativeTime(item.created_at)}
                   </Text>
                 </View>
-                <StatusBadge status={item.status} />
+                <StatusPill
+                  label={item.status.replace('_', ' ')}
+                  tone={ticketTone(item.status)}
+                  dot
+                />
               </View>
 
-              <View style={styles.messageBox}>
-                <Text style={styles.messageText}>{item.message}</Text>
+              <View
+                style={[
+                  styles.messageBox,
+                  {
+                    backgroundColor: theme.colors.surfaceSubtle,
+                    borderLeftColor: theme.colors.primary,
+                  },
+                ]}>
+                <Text style={[styles.messageText, { color: theme.colors.text }]}>{item.message}</Text>
               </View>
 
-              <View style={styles.actionsBar}>
-                <Text style={styles.actionPrompt}>Update Status:</Text>
+              <View style={[styles.actionsBar, { borderTopColor: theme.colors.divider }]}>
+                <View style={styles.contactBtns}>
+                  {item.profiles?.phone ? (
+                    <>
+                      <AdminIconButton
+                        icon="call-outline"
+                        tone="primary"
+                        onPress={() => contactPhone(item.profiles?.phone, false)}
+                      />
+                      <AdminIconButton
+                        icon="logo-whatsapp"
+                        tone="success"
+                        onPress={() => contactPhone(item.profiles?.phone, true)}
+                      />
+                    </>
+                  ) : null}
+                </View>
+
                 {isBusy ? (
-                  <ActivityIndicator size="small" color={theme.colors.primary} style={{ marginLeft: 8 }} />
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
                 ) : (
-                  <View style={styles.actionButtonsRow}>
-                    {item.status !== 'in_progress' && item.status !== 'resolved' && (
-                      <Pressable
+                  <View style={styles.statusBtns}>
+                    {item.status !== 'in_progress' && item.status !== 'resolved' ? (
+                      <AdminIconButton
+                        icon="play-outline"
+                        label="Progress"
+                        tone="warning"
                         onPress={() => handleSetStatus(item, 'in_progress')}
-                        style={styles.actionBtn}>
-                        <Ionicons name="play-outline" size={14} color={theme.colors.primary} />
-                        <Text style={styles.actionBtnText}>In Progress</Text>
-                      </Pressable>
-                    )}
-
-                    {item.status !== 'resolved' && (
-                      <Pressable
+                      />
+                    ) : null}
+                    {item.status !== 'resolved' ? (
+                      <AdminIconButton
+                        icon="checkmark-outline"
+                        label="Resolve"
+                        tone="success"
                         onPress={() => handleSetStatus(item, 'resolved')}
-                        style={[styles.actionBtn, styles.actionBtnSuccess]}>
-                        <Ionicons name="checkmark-outline" size={14} color="#15803D" />
-                        <Text style={[styles.actionBtnText, { color: '#15803D' }]}>Resolve</Text>
-                      </Pressable>
-                    )}
-
-                    {item.status !== 'closed' && (
-                      <Pressable
+                      />
+                    ) : null}
+                    {item.status !== 'closed' ? (
+                      <AdminIconButton
+                        icon="lock-closed-outline"
+                        label="Close"
                         onPress={() => handleSetStatus(item, 'closed')}
-                        style={styles.actionBtn}>
-                        <Ionicons name="lock-closed-outline" size={14} color={theme.colors.muted} />
-                        <Text style={[styles.actionBtnText, { color: theme.colors.muted }]}>Close</Text>
-                      </Pressable>
-                    )}
-
-                    {(item.status === 'resolved' || item.status === 'closed') && (
-                      <Pressable
+                      />
+                    ) : null}
+                    {item.status === 'resolved' || item.status === 'closed' ? (
+                      <AdminIconButton
+                        icon="reload-outline"
+                        label="Reopen"
+                        tone="primary"
                         onPress={() => handleSetStatus(item, 'open')}
-                        style={styles.actionBtn}>
-                        <Ionicons name="reload-outline" size={14} color={theme.colors.primary} />
-                        <Text style={styles.actionBtnText}>Reopen</Text>
-                      </Pressable>
-                    )}
+                      />
+                    ) : null}
                   </View>
                 )}
               </View>
@@ -236,51 +318,10 @@ export default function AdminSupport() {
 }
 
 const styles = StyleSheet.create({
-  filterBar: {
+  kpiRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+    gap: 8,
     marginBottom: 12,
-  },
-  filterChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    gap: 4,
-  },
-  filterChipActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  filterLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: theme.colors.text,
-  },
-  filterLabelActive: {
-    color: '#FFFFFF',
-  },
-  filterBadge: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 8,
-  },
-  filterBadgeActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-  },
-  filterBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: theme.colors.text,
-  },
-  filterBadgeTextActive: {
-    color: '#FFFFFF',
   },
   card: {
     padding: 14,
@@ -288,73 +329,44 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 10,
     marginBottom: 10,
   },
   subjectText: {
     fontSize: 15,
     fontWeight: '800',
-    color: theme.colors.text,
-    letterSpacing: 0.1,
   },
   authorText: {
     fontSize: 12,
-    color: theme.colors.muted,
     marginTop: 2,
   },
   messageBox: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: theme.radius.sm,
-    padding: 10,
-    marginBottom: 12,
+    borderRadius: 10,
+    padding: 11,
+    marginBottom: 11,
     borderLeftWidth: 3,
-    borderLeftColor: theme.colors.primary,
   },
   messageText: {
-    fontSize: 13,
-    color: theme.colors.text,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
   actionsBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
     flexWrap: 'wrap',
+  },
+  contactBtns: {
+    flexDirection: 'row',
     gap: 6,
   },
-  actionPrompt: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: theme.colors.muted,
-    textTransform: 'uppercase',
-  },
-  actionButtonsRow: {
+  statusBtns: {
     flexDirection: 'row',
     gap: 6,
     flexWrap: 'wrap',
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 5,
-    paddingHorizontal: 8,
-    borderRadius: theme.radius.xs,
-    backgroundColor: theme.colors.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    gap: 4,
-  },
-  actionBtnSuccess: {
-    borderColor: '#BBF7D0',
-    backgroundColor: '#F0FDF4',
-  },
-  actionBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: theme.colors.primary,
   },
 });

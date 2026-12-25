@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -14,12 +14,33 @@ import {
 } from 'react-native';
 
 import AdminSubscreenHeader from '@/components/admin-subscreen-header';
+import {
+  AdminIconButton,
+  AdminSearchBar,
+  KpiCard,
+  StatusPill,
+} from '@/components/admin-ui';
+import { customAlert } from '@/components/custom-alert';
 import { Card, EmptyState, ErrorText, LoadingState, PrimaryButton, Screen } from '@/components/ui';
-import { customAlert } from '../../components/custom-alert';
-import { theme } from '@/constants/autocares-theme';
-import { listServiceCategories, recordAdminActivity, updateServiceCategory, upsertServiceCategory } from '@/lib/admin';
+import {
+  listServiceCategories,
+  recordAdminActivity,
+  updateServiceCategory,
+  upsertServiceCategory,
+} from '@/lib/admin';
 import type { ProblemType, ServiceCategory } from '@/lib/types';
 import { useAuth } from '@/providers/auth-provider';
+import { useAppTheme } from '@/providers/theme-provider';
+
+const CATEGORY_ICONS: Record<ProblemType, keyof typeof Ionicons.glyphMap> = {
+  flat_tire: 'disc-outline',
+  dead_battery: 'battery-charging-outline',
+  engine_issue: 'cog-outline',
+  overheating: 'thermometer-outline',
+  towing: 'car-outline',
+  sos: 'warning-outline',
+  other: 'construct-outline',
+};
 
 const DEFAULT_CATEGORIES: { id: ProblemType; label: string; description: string }[] = [
   { id: 'flat_tire', label: 'Flat tire', description: 'Flat or damaged tire assistance and replacement' },
@@ -41,6 +62,7 @@ function CategoryItemCard({
     patch: { label: string; description: string; is_active: boolean }
   ) => Promise<boolean>;
 }) {
+  const { theme } = useAppTheme();
   const [label, setLabel] = useState(category.label);
   const [description, setDescription] = useState(category.description);
   const [isActive, setIsActive] = useState(category.is_active);
@@ -76,36 +98,67 @@ function CategoryItemCard({
     setIsActive(category.is_active);
   }
 
+  const icon = CATEGORY_ICONS[category.id] ?? 'grid-outline';
+
   return (
-    <Card style={styles.card}>
+    <Card
+      style={[
+        styles.card,
+        isDirty && { borderColor: theme.colors.primary, borderWidth: 1.5 },
+      ]}>
       <View style={styles.cardHeader}>
-        <View style={styles.keyBadge}>
-          <Text style={styles.keyText}>{category.id}</Text>
+        <View style={styles.headerLeft}>
+          <View
+            style={[
+              styles.iconBox,
+              {
+                backgroundColor: isActive ? theme.colors.primaryLight : theme.colors.surfaceSubtle,
+              },
+            ]}>
+            <Ionicons
+              name={icon}
+              size={18}
+              color={isActive ? theme.colors.primary : theme.colors.muted}
+            />
+          </View>
+          <View>
+            <Text style={[styles.keyText, { color: theme.colors.muted }]}>{category.id}</Text>
+            {isDirty ? <StatusPill label="Unsaved" tone="warning" dot /> : null}
+          </View>
         </View>
 
         <View style={styles.statusToggleRow}>
-          <Text style={[styles.statusLabel, { color: isActive ? '#15803D' : theme.colors.muted }]}>
-            {isActive ? 'Active' : 'Disabled'}
-          </Text>
+          <StatusPill
+            label={isActive ? 'Active' : 'Disabled'}
+            tone={isActive ? 'success' : 'muted'}
+            dot
+          />
           <Switch
             value={isActive}
             onValueChange={setIsActive}
-            trackColor={{ false: theme.colors.border, true: theme.colors.primaryLight }}
-            thumbColor={isActive ? theme.colors.primary : theme.colors.surfaceSubtle}
+            trackColor={{ false: theme.colors.border, true: theme.colors.primarySubtle }}
+            thumbColor={isActive ? theme.colors.primary : theme.colors.muted}
           />
         </View>
       </View>
 
-      <Text style={styles.inputLabel}>Display Name</Text>
+      <Text style={[styles.inputLabel, { color: theme.colors.muted }]}>Display Name</Text>
       <TextInput
         value={label}
         onChangeText={setLabel}
         placeholder="Category name"
         placeholderTextColor={theme.colors.muted}
-        style={styles.input}
+        style={[
+          styles.input,
+          {
+            backgroundColor: theme.colors.surfaceSubtle,
+            borderColor: theme.colors.border,
+            color: theme.colors.text,
+          },
+        ]}
       />
 
-      <Text style={styles.inputLabel}>Description</Text>
+      <Text style={[styles.inputLabel, { color: theme.colors.muted }]}>Description</Text>
       <TextInput
         value={description}
         onChangeText={setDescription}
@@ -113,16 +166,24 @@ function CategoryItemCard({
         placeholderTextColor={theme.colors.muted}
         multiline
         numberOfLines={2}
-        style={[styles.input, styles.multilineInput]}
+        style={[
+          styles.input,
+          styles.multilineInput,
+          {
+            backgroundColor: theme.colors.surfaceSubtle,
+            borderColor: theme.colors.border,
+            color: theme.colors.text,
+          },
+        ]}
       />
 
       {isDirty ? (
-        <View style={styles.actionRow}>
+        <View style={[styles.actionRow, { borderTopColor: theme.colors.divider }]}>
           <Pressable
             onPress={handleReset}
             disabled={saving}
             style={({ pressed }) => [styles.resetButton, pressed && { opacity: 0.7 }]}>
-            <Text style={styles.resetButtonText}>Cancel</Text>
+            <Text style={[styles.resetButtonText, { color: theme.colors.muted }]}>Discard</Text>
           </Pressable>
 
           <Pressable
@@ -130,15 +191,16 @@ function CategoryItemCard({
             disabled={saving}
             style={({ pressed }) => [
               styles.saveButton,
+              { backgroundColor: theme.colors.primary },
               saving && { opacity: 0.6 },
-              pressed && { opacity: 0.8 },
+              pressed && { opacity: 0.85 },
             ]}>
             {saving ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <>
                 <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" />
-                <Text style={styles.saveButtonText}>Save changes</Text>
+                <Text style={styles.saveButtonText}>Save Changes</Text>
               </>
             )}
           </Pressable>
@@ -150,7 +212,9 @@ function CategoryItemCard({
 
 export default function AdminCategories() {
   const { user } = useAuth();
+  const { theme } = useAppTheme();
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,6 +233,22 @@ export default function AdminCategories() {
     }, [load])
   );
 
+  const stats = useMemo(() => {
+    const active = categories.filter((c) => c.is_active).length;
+    return { total: categories.length, active, inactive: categories.length - active };
+  }, [categories]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q)
+    );
+  }, [categories, query]);
+
   async function handleSaveCategory(
     id: ServiceCategory['id'],
     patch: { label: string; description: string; is_active: boolean }
@@ -182,7 +262,7 @@ export default function AdminCategories() {
     if (user) {
       recordAdminActivity({
         actor_id: user.id,
-        action: 'updated',
+        action: 'updated category',
         entity_type: 'service_category',
         entity_id: id,
         details: { label: patch.label, is_active: patch.is_active },
@@ -199,7 +279,10 @@ export default function AdminCategories() {
     const missing = DEFAULT_CATEGORIES.filter((c) => !existingIds.has(c.id));
 
     if (missing.length === 0) {
-      customAlert.info('All standard categories present', 'All 7 standard roadside service categories already exist.');
+      customAlert.info(
+        'All Standard Categories Present',
+        'All 7 standard roadside service categories already exist.'
+      );
       return;
     }
 
@@ -238,6 +321,7 @@ export default function AdminCategories() {
     <Screen>
       <ScrollView
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 24 }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -249,40 +333,61 @@ export default function AdminCategories() {
           />
         }>
         <AdminSubscreenHeader
-          title="Service categories"
-          subtitle="Configure customer-facing labels and active status for roadside services."
+          title="Service Categories"
+          subtitle="Configure customer-facing labels, descriptions, and active status."
           rightAction={
-            <Pressable
+            <AdminIconButton
+              icon="refresh-outline"
+              label="Restore"
+              tone="primary"
               onPress={handleRestoreMissing}
-              style={({ pressed }) => [styles.restoreButton, pressed && { opacity: 0.7 }]}>
-              <Ionicons name="refresh-outline" size={16} color={theme.colors.primary} />
-              <Text style={styles.restoreText}>Restore defaults</Text>
-            </Pressable>
+            />
           }
+        />
+
+        <View style={styles.kpiRow}>
+          <KpiCard label="Total" value={stats.total} icon="grid" tone="primary" />
+          <KpiCard label="Active" value={stats.active} icon="checkmark-circle" tone="success" />
+          <KpiCard label="Disabled" value={stats.inactive} icon="pause-circle" tone="muted" />
+        </View>
+
+        <AdminSearchBar
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search category name, key, or description…"
         />
 
         <ErrorText message={error} />
 
         {categories.length === 0 ? (
-          <View style={styles.emptyContainer}>
+          <Card>
             <EmptyState message="No service categories found in the database." />
             <PrimaryButton label="Restore 7 standard categories" onPress={handleRestoreMissing} />
-          </View>
-        ) : null}
-
-        {categories.map((category) => (
-          <CategoryItemCard
-            key={category.id}
-            category={category}
-            onSave={handleSaveCategory}
-          />
-        ))}
+          </Card>
+        ) : filtered.length === 0 ? (
+          <Card>
+            <EmptyState message="No categories match your search." />
+          </Card>
+        ) : (
+          filtered.map((category) => (
+            <CategoryItemCard
+              key={`${category.id}-${category.updated_at}`}
+              category={category}
+              onSave={handleSaveCategory}
+            />
+          ))
+        )}
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
   card: {
     padding: 14,
     marginBottom: 12,
@@ -291,35 +396,35 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 12,
+    gap: 8,
   },
-  keyBadge: {
-    backgroundColor: theme.colors.surfaceSubtle,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: theme.radius.xs,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   keyText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: theme.colors.muted,
     fontFamily: 'monospace',
+    marginBottom: 2,
   },
   statusToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  statusLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   inputLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: theme.colors.muted,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 4,
@@ -327,17 +432,14 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 42,
     borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSubtle,
-    borderRadius: theme.radius.sm,
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
     marginBottom: 10,
-    color: theme.colors.text,
     fontSize: 14,
   },
   multilineInput: {
-    minHeight: 56,
+    minHeight: 58,
     textAlignVertical: 'top',
   },
   actionRow: {
@@ -345,53 +447,30 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     alignItems: 'center',
     gap: 8,
-    marginTop: 6,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
+    marginTop: 4,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   resetButton: {
     paddingVertical: 8,
     paddingHorizontal: 12,
-    borderRadius: theme.radius.sm,
+    borderRadius: 10,
   },
   resetButtonText: {
     fontSize: 13,
-    color: theme.colors.muted,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   saveButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.primary,
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 14,
-    borderRadius: theme.radius.sm,
+    borderRadius: 10,
     gap: 6,
   },
   saveButtonText: {
     fontSize: 13,
     color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  restoreButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.colors.surface,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: theme.radius.pill,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  restoreText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: theme.colors.primary,
-  },
-  emptyContainer: {
-    paddingVertical: 20,
-    gap: 12,
+    fontWeight: '800',
   },
 });

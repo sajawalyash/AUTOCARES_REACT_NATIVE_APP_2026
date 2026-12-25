@@ -1,8 +1,11 @@
+import { Platform, Share } from 'react-native';
+
 import { supabase } from './supabase';
 import type {
   AdminActivityLog,
   AdminMechanicProfile,
   MechanicProfile,
+  PaymentRecord,
   Rating,
   ServiceCategory,
   SupportTicket,
@@ -158,18 +161,85 @@ export async function listAdminActivity(limit = 200) {
   return { activities: (data ?? []) as AdminActivityLog[], error: error?.message ?? null };
 }
 
+export async function listAdminAnnouncements(limit = 15) {
+  const { data, error } = await supabase
+    .from('admin_activity_logs')
+    .select('*')
+    .eq('entity_type', 'announcement')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  return { announcements: (data ?? []) as AdminActivityLog[], error: error?.message ?? null };
+}
+
+export async function listAdminPayments(limit = 500) {
+  const { data, error } = await supabase
+    .from('payments')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  return { payments: (data ?? []) as PaymentRecord[], error: error?.message ?? null };
+}
+
+export async function getAdminTabBadgeCounts() {
+  try {
+    const [pendingRes, requestsRes, ticketsRes] = await Promise.all([
+      supabase
+        .from('mechanic_profiles')
+        .select('user_id', { count: 'exact', head: true })
+        .eq('verification_status', 'pending'),
+      supabase
+        .from('service_requests')
+        .select('id, dispute_flag, is_sos, status')
+        .or('dispute_flag.eq.true,is_sos.eq.true'),
+      supabase
+        .from('support_tickets')
+        .select('id', { count: 'exact', head: true })
+        .in('status', ['open', 'in_progress']),
+    ]);
+
+    const activeAlerts = (requestsRes.data ?? []).filter(
+      (r) =>
+        r.dispute_flag ||
+        (r.is_sos && !['completed', 'cancelled', 'rejected'].includes(r.status))
+    ).length;
+
+    return {
+      pendingMechanics: pendingRes.count ?? 0,
+      activeAlerts,
+      openTickets: ticketsRes.count ?? 0,
+    };
+  } catch {
+    return { pendingMechanics: 0, activeAlerts: 0, openTickets: 0 };
+  }
+}
+
 export async function getAdminToolsSummary() {
-  const [categoriesRes, ticketsRes, ratingsRes] = await Promise.all([
-    supabase.from('service_categories').select('id, is_active'),
-    supabase.from('support_tickets').select('id, status'),
-    supabase.from('ratings').select('id'),
-  ]);
+  const [categoriesRes, ticketsRes, ratingsRes, activityRes, pendingMechRes, profilesRes] =
+    await Promise.all([
+      supabase.from('service_categories').select('id, is_active'),
+      supabase.from('support_tickets').select('id, status'),
+      supabase.from('ratings').select('id, stars'),
+      supabase.from('admin_activity_logs').select('id', { count: 'exact', head: true }),
+      supabase
+        .from('mechanic_profiles')
+        .select('user_id', { count: 'exact', head: true })
+        .eq('verification_status', 'pending'),
+      supabase.from('profiles').select('id, role'),
+    ]);
 
   const activeCategoriesCount = (categoriesRes.data ?? []).filter((c) => c.is_active).length;
   const totalCategoriesCount = (categoriesRes.data ?? []).length;
-  const openTicketsCount = (ticketsRes.data ?? []).filter((t) => t.status === 'open' || t.status === 'in_progress').length;
+  const openTicketsCount = (ticketsRes.data ?? []).filter(
+    (t) => t.status === 'open' || t.status === 'in_progress'
+  ).length;
   const totalTicketsCount = (ticketsRes.data ?? []).length;
-  const totalRatingsCount = (ratingsRes.data ?? []).length;
+  const ratings = ratingsRes.data ?? [];
+  const totalRatingsCount = ratings.length;
+  const avgRating =
+    totalRatingsCount > 0
+      ? Number((ratings.reduce((sum, r) => sum + Number(r.stars || 0), 0) / totalRatingsCount).toFixed(1))
+      : 0;
+  const totalUsersCount = (profilesRes.data ?? []).filter((p) => p.role !== 'admin').length;
 
   return {
     activeCategoriesCount,
@@ -177,5 +247,75 @@ export async function getAdminToolsSummary() {
     openTicketsCount,
     totalTicketsCount,
     totalRatingsCount,
+    avgRating,
+    activityCount: activityRes.count ?? 0,
+    pendingMechanicsCount: pendingMechRes.count ?? 0,
+    totalUsersCount,
   };
+}
+
+export function formatCnic(raw: string | null | undefined): string {
+  if (!raw) return 'Not provided';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 13) {
+    return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`;
+  }
+  return raw;
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '—';
+  const diffSec = Math.floor((Date.now() - then) / 1000);
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function csvEscape(value: unknown): string {
+  const str = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export async function exportRowsToCsv(
+  filename: string,
+  headers: string[],
+  rows: (string | number | boolean | null | undefined)[][]
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const csv = [
+      headers.map(csvEscape).join(','),
+      ...rows.map((row) => row.map(csvEscape).join(',')),
+    ].join('\n');
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      return { ok: true, message: `Downloaded ${filename} (${rows.length} rows).` };
+    }
+
+    await Share.share({
+      title: filename,
+      message: csv,
+    });
+    return { ok: true, message: `Prepared ${rows.length} rows for sharing.` };
+  } catch (err: any) {
+    return { ok: false, message: err?.message ?? 'Could not export CSV.' };
+  }
 }

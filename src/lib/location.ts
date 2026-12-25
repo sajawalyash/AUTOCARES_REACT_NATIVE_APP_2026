@@ -2,20 +2,36 @@ import * as Location from 'expo-location';
 
 export type Coords = { latitude: number; longitude: number };
 
-export async function getCurrentCoords(): Promise<
-  { coords: Coords; error: null } | { coords: null; error: string }
-> {
+export async function getCurrentCoords(options?: {
+  fresh?: boolean;
+}): Promise<{ coords: Coords; error: null } | { coords: null; error: string }> {
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
       return { coords: null, error: 'Location permission was denied.' };
     }
 
-    let position = await Location.getLastKnownPositionAsync({}).catch(() => null);
-    if (!position) {
+    const preferFresh = options?.fresh ?? true;
+    let position: Location.LocationObject | null = null;
+
+    if (preferFresh) {
       position = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
-      });
+      }).catch(() => null);
+      if (!position) {
+        position = await Location.getLastKnownPositionAsync({}).catch(() => null);
+      }
+    } else {
+      position = await Location.getLastKnownPositionAsync({}).catch(() => null);
+      if (!position) {
+        position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+      }
+    }
+
+    if (!position) {
+      return { coords: null, error: 'Could not determine device location.' };
     }
 
     return {

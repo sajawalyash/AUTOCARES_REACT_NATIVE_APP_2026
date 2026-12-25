@@ -1,24 +1,78 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import AdminSubscreenHeader from '@/components/admin-subscreen-header';
+import { KpiCard, SectionTitle } from '@/components/admin-ui';
+import { Avatar } from '@/components/avatar';
 import { ChangePasswordMenuItem } from '@/components/change-password-menu-item';
+import { customAlert } from '@/components/custom-alert';
 import { ThemeSelector } from '@/components/theme-selector';
-import { Card, Screen } from '@/components/ui';
-import { customAlert } from '../../components/custom-alert';
-import { theme } from '@/constants/autocares-theme';
+import { Screen } from '@/components/ui';
+import { getAdminToolsSummary } from '@/lib/admin';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppTheme } from '@/providers/theme-provider';
 
+const NAV_LINKS = [
+  {
+    route: '/(admin)/(tabs)/users' as const,
+    title: 'User Management',
+    desc: 'Directory, role switching, and suspensions',
+    icon: 'people-outline' as const,
+  },
+  {
+    route: '/(admin)/(tabs)/verify' as const,
+    title: 'Verification Queue',
+    desc: 'Review CNIC credentials & approve mechanics',
+    icon: 'shield-checkmark-outline' as const,
+  },
+  {
+    route: '/(admin)/(tabs)/oversight' as const,
+    title: 'Service Oversight',
+    desc: 'Live dispatches, SOS alerts, and disputes',
+    icon: 'pulse-outline' as const,
+  },
+  {
+    route: '/(admin)/(tabs)/analytics' as const,
+    title: 'Analytics & Reports',
+    desc: 'Revenue, trends, charts, and CSV exports',
+    icon: 'bar-chart-outline' as const,
+  },
+];
+
 export default function AdminProfile() {
   const { user, profile, signOut } = useAuth();
-  const { theme: appTheme, isDark } = useAppTheme();
+  const { theme, isDark } = useAppTheme();
+  const [stats, setStats] = useState<{
+    totalUsersCount: number;
+    pendingMechanicsCount: number;
+    openTicketsCount: number;
+  } | null>(null);
+
+  const loadStats = useCallback(async () => {
+    try {
+      const s = await getAdminToolsSummary();
+      setStats({
+        totalUsersCount: s.totalUsersCount,
+        pendingMechanicsCount: s.pendingMechanicsCount,
+        openTicketsCount: s.openTicketsCount,
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadStats();
+    }, [loadStats])
+  );
 
   function handleSignOut() {
     customAlert.confirm(
       'Sign Out',
-      'Are you sure you want to sign out of the administrator panel?',
+      'Are you sure you want to sign out of the administrator console?',
       async () => {
         await signOut();
         router.replace('/login');
@@ -30,128 +84,111 @@ export default function AdminProfile() {
     );
   }
 
-  const initials = (profile?.full_name || 'Admin')
-    .split(' ')
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
     <Screen>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 32 }}>
         <AdminSubscreenHeader
-          title="Administrator profile"
-          subtitle="Platform management credentials and fast access links."
+          title="Administrator Profile"
+          subtitle="Account security, appearance preferences, and fast access."
         />
 
-        <Card style={styles.profileCard}>
-          <View style={styles.avatarCircle}>
-            <Text style={styles.avatarText}>{initials}</Text>
-          </View>
-
-          <View style={styles.profileInfo}>
+        {/* Hero Profile Card */}
+        <View
+          style={[
+            styles.heroCard,
+            {
+              backgroundColor: isDark ? '#151D2C' : '#0F172A',
+              borderColor: isDark ? '#243044' : '#1E293B',
+            },
+          ]}>
+          <Avatar url={profile?.avatar_url} name={profile?.full_name || 'Admin'} size={62} />
+          <View style={styles.heroInfo}>
             <View style={styles.nameRow}>
-              <Text style={[styles.nameText, { color: appTheme.colors.text }]}>
+              <Text style={styles.nameText} numberOfLines={1}>
                 {profile?.full_name || 'System Administrator'}
               </Text>
-              <View style={[styles.roleBadge, isDark && { backgroundColor: '#064E3B33', borderColor: '#065F46' }]}>
-                <Ionicons name="shield-checkmark" size={12} color={isDark ? '#4ADE80' : '#15803D'} />
-                <Text style={[styles.roleBadgeText, isDark && { color: '#4ADE80' }]}>ADMIN</Text>
+              <View style={styles.roleBadge}>
+                <Ionicons name="shield-checkmark" size={11} color="#4ADE80" />
+                <Text style={styles.roleBadgeText}>ADMIN</Text>
               </View>
             </View>
-            <Text style={[styles.emailText, { color: appTheme.colors.muted }]}>{user?.email || 'admin@autocares.com'}</Text>
-            <Text style={[styles.metaText, { color: appTheme.colors.muted }]}>User ID: {user?.id?.slice(0, 16)}…</Text>
+            <Text style={styles.emailText} numberOfLines={1}>
+              {user?.email || 'admin@autocares.com'}
+            </Text>
+            <Text style={styles.metaText} selectable>
+              ID: {user?.id?.slice(0, 18)}…
+            </Text>
           </View>
-        </Card>
+        </View>
 
-        {/* Theme Preference */}
+        {stats ? (
+          <View style={styles.kpiRow}>
+            <KpiCard label="Users" value={stats.totalUsersCount} icon="people" tone="primary" />
+            <KpiCard
+              label="Pending Mech"
+              value={stats.pendingMechanicsCount}
+              icon="time"
+              tone={stats.pendingMechanicsCount > 0 ? 'yellow' : 'success'}
+            />
+            <KpiCard
+              label="Open Tickets"
+              value={stats.openTicketsCount}
+              icon="ticket"
+              tone={stats.openTicketsCount > 0 ? 'warning' : 'success'}
+            />
+          </View>
+        ) : null}
+
         <ThemeSelector />
 
-        {/* Account Security */}
         <ChangePasswordMenuItem />
 
-        <Text style={[styles.sectionTitle, { color: appTheme.colors.muted }]}>Platform Navigation</Text>
+        <SectionTitle title="Platform Navigation" />
 
         <View style={styles.navGrid}>
-          <Pressable
-            onPress={() => router.push('/(admin)/(tabs)/users')}
-            style={({ pressed }) => [
-              styles.navCard,
-              { backgroundColor: appTheme.colors.surface, borderColor: appTheme.colors.border },
-              pressed && { backgroundColor: appTheme.colors.surfaceSubtle },
-            ]}>
-            <View style={styles.navIconBox}>
-              <Ionicons name="people-outline" size={20} color={appTheme.colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.navTitle, { color: appTheme.colors.text }]}>User Management</Text>
-              <Text style={[styles.navDesc, { color: appTheme.colors.muted }]}>Inspect all accounts and roles</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={appTheme.colors.muted} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/(admin)/(tabs)/verify')}
-            style={({ pressed }) => [
-              styles.navCard,
-              { backgroundColor: appTheme.colors.surface, borderColor: appTheme.colors.border },
-              pressed && { backgroundColor: appTheme.colors.surfaceSubtle },
-            ]}>
-            <View style={styles.navIconBox}>
-              <Ionicons name="shield-checkmark-outline" size={20} color={appTheme.colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.navTitle, { color: appTheme.colors.text }]}>Verification Queue</Text>
-              <Text style={[styles.navDesc, { color: appTheme.colors.muted }]}>Approve or reject mechanics</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={appTheme.colors.muted} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/(admin)/(tabs)/oversight')}
-            style={({ pressed }) => [
-              styles.navCard,
-              { backgroundColor: appTheme.colors.surface, borderColor: appTheme.colors.border },
-              pressed && { backgroundColor: appTheme.colors.surfaceSubtle },
-            ]}>
-            <View style={styles.navIconBox}>
-              <Ionicons name="list-outline" size={20} color={appTheme.colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.navTitle, { color: appTheme.colors.text }]}>Service Oversight</Text>
-              <Text style={[styles.navDesc, { color: appTheme.colors.muted }]}>Live requests and status tracking</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={appTheme.colors.muted} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/(admin)/(tabs)/analytics')}
-            style={({ pressed }) => [
-              styles.navCard,
-              { backgroundColor: appTheme.colors.surface, borderColor: appTheme.colors.border },
-              pressed && { backgroundColor: appTheme.colors.surfaceSubtle },
-            ]}>
-            <View style={styles.navIconBox}>
-              <Ionicons name="bar-chart-outline" size={20} color={appTheme.colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.navTitle, { color: appTheme.colors.text }]}>Analytics & Reports</Text>
-              <Text style={[styles.navDesc, { color: appTheme.colors.muted }]}>Performance metrics and charts</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={appTheme.colors.muted} />
-          </Pressable>
+          {NAV_LINKS.map((item) => (
+            <Pressable
+              key={item.route}
+              onPress={() => router.push(item.route)}
+              style={({ pressed }) => [
+                styles.navCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  ...theme.shadows.card,
+                },
+                pressed && { backgroundColor: theme.colors.surfaceSubtle },
+              ]}>
+              <View
+                style={[
+                  styles.navIconBox,
+                  { backgroundColor: theme.colors.primaryLight },
+                ]}>
+                <Ionicons name={item.icon} size={20} color={theme.colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.navTitle, { color: theme.colors.text }]}>{item.title}</Text>
+                <Text style={[styles.navDesc, { color: theme.colors.muted }]}>{item.desc}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.colors.muted} />
+            </Pressable>
+          ))}
         </View>
 
         <Pressable
           onPress={handleSignOut}
           style={({ pressed }) => [
             styles.signOutButton,
-            isDark && { backgroundColor: '#450A0A33', borderColor: '#7F1D1D' },
+            {
+              backgroundColor: isDark ? '#3B0D0D' : '#FEF2F2',
+              borderColor: isDark ? '#991B1B' : '#FECACA',
+            },
             pressed && { opacity: 0.8 },
           ]}>
-          <Ionicons name="log-out-outline" size={18} color="#DC2626" />
-          <Text style={styles.signOutText}>Sign out of Admin</Text>
+          <Ionicons name="log-out-outline" size={18} color={isDark ? '#FCA5A5' : '#DC2626'} />
+          <Text style={[styles.signOutText, { color: isDark ? '#FCA5A5' : '#DC2626' }]}>
+            Sign out of Admin Console
+          </Text>
         </Pressable>
       </ScrollView>
     </Screen>
@@ -159,127 +196,100 @@ export default function AdminProfile() {
 }
 
 const styles = StyleSheet.create({
-  profileCard: {
+  heroCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 18,
     gap: 14,
-    marginBottom: 20,
+    marginBottom: 12,
   },
-  avatarCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: theme.colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: theme.colors.primary,
-  },
-  avatarText: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: theme.colors.primaryDark,
-  },
-  profileInfo: {
+  heroInfo: {
     flex: 1,
   },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 2,
+    marginBottom: 3,
   },
   nameText: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
-    color: theme.colors.text,
+    color: '#FFFFFF',
+    flexShrink: 1,
   },
   roleBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: '#F0FDF4',
-    paddingHorizontal: 6,
+    backgroundColor: 'rgba(74, 222, 128, 0.14)',
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: theme.radius.xs,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#BBF7D0',
+    borderColor: 'rgba(74, 222, 128, 0.35)',
   },
   roleBadgeText: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
-    color: '#15803D',
+    color: '#4ADE80',
+    letterSpacing: 0.5,
   },
   emailText: {
     fontSize: 13,
-    color: theme.colors.muted,
+    color: '#CBD5E1',
   },
   metaText: {
     fontSize: 11,
-    color: theme.colors.muted,
+    color: '#94A3B8',
     fontFamily: 'monospace',
-    marginTop: 2,
+    marginTop: 3,
   },
-  sectionTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: theme.colors.muted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: 10,
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
   },
   navGrid: {
     gap: 8,
-    marginBottom: 24,
+    marginBottom: 22,
   },
   navCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.surface,
-    borderRadius: theme.radius.md,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: theme.colors.border,
     padding: 12,
     gap: 12,
-    ...theme.shadows.card,
-  },
-  navCardPressed: {
-    backgroundColor: theme.colors.surfaceSubtle,
   },
   navIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: theme.colors.primaryLight,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   navTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
-    color: theme.colors.text,
   },
   navDesc: {
-    fontSize: 11,
-    color: theme.colors.muted,
+    fontSize: 11.5,
     marginTop: 1,
   },
   signOutButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.colors.dangerLight,
     borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: theme.radius.md,
-    paddingVertical: 12,
+    borderRadius: 14,
+    paddingVertical: 13,
     gap: 8,
-    marginBottom: 32,
   },
   signOutText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#DC2626',
+    fontSize: 14.5,
+    fontWeight: '800',
   },
 });
