@@ -31,11 +31,16 @@ const rawUrl = sanitizeEnv(process.env.EXPO_PUBLIC_SUPABASE_URL);
 const rawKey = sanitizeEnv(process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
 
 const DEFAULT_SUPABASE_URL = 'https://dlkljjmruxuznxneslju.supabase.co';
-const DEFAULT_SUPABASE_KEY = 'sb_publishable_m5v4Y04k7V440K5z66Y20L_r-cCJCbI';
+const DEFAULT_SUPABASE_KEY = '';
 
 const supabaseUrl = isValidUrl(rawUrl) ? rawUrl : DEFAULT_SUPABASE_URL;
-const supabasePublishableKey =
-  rawKey && rawKey !== 'YOUR_KEY' ? rawKey : DEFAULT_SUPABASE_KEY;
+const supabasePublishableKey = rawKey && rawKey !== 'YOUR_KEY' ? rawKey : DEFAULT_SUPABASE_KEY;
+
+if (!supabasePublishableKey) {
+  console.error(
+    'Missing EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY. Configure it in .env (local) or EAS Environment Variables (production).'
+  );
+}
 
 const authStorage = {
   async getItem(key: string): Promise<string | null> {
